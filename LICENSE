@@ -1,0 +1,18 @@
+WebOS95 is multi-licensed. You may use, copy, modify and distribute it
+under the terms of any ONE of the following licenses, at your option:
+
+  * MIT License                          licenses/MIT.txt
+  * Apache License, Version 2.0          licenses/APACHE-2.0.txt
+  * GNU General Public License v3.0 only licenses/GPL-3.0.txt
+
+Exceptions (not covered by the tracks above):
+  * Windows_Logo_(1992-2001).svg and icons/win-icon/ (Windows logo, Microsoft)
+  * assets/*.ico (Windows 95 icons, Microsoft)
+  * Wallpaper/ (Microsoft wallpapers, images of unknown origin, a saved
+    Reddit page)
+  * assets/mac/*.png (MacOS9-icons, MIT; see assets/mac/LICENSE)
+
+SPDX-License-Identifier: MIT OR Apache-2.0 OR GPL-3.0-only
+
+BRIEF.md is a plain-English summary of these licenses. It is not a license
+and does not change them; the texts in licenses/ govern.
