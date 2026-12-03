@@ -91,9 +91,9 @@ Reviewed by / date:     ____________________________
 
 ## 6. Project-Specific Notes
 
-* **What the tracks cover:** The extension's own code and files: `src/`, `web95.js`, `index.html`, `themes.css`, `manifest.json`, the build configuration, `assets/coto/` and `assets/mac/mac-os-9-wallpaper.svg`.
+* **What the tracks cover:** The extension's own code and files: `src/`, `web95.js`, `index.html`, `themes.css`, `manifest.json`, the build configuration, `assets/coto/`, `assets/mac/mac-os-9-wallpaper.svg`, and the extension icon in `icons/app/` (original artwork, drawn by `icons/app/make_icon.py`).
 * **Not covered by these tracks:**
-  * `Windows_Logo_(1992-2001).svg` and `icons/win-icon/` are the Windows logo, a Microsoft trademark.
+  * `Windows_Logo_(1992-2001).svg` is the Windows logo, a Microsoft trademark. It is used only by the "Classic Flag" wallpaper preset.
   * `assets/*.ico` are Windows 95 icons, copyrighted by Microsoft.
   * `Wallpaper/` holds Windows wallpapers (Microsoft), two images of unknown origin, and `Wallpaper.htm`, a saved Reddit web page. None of it is licensed here.
   * `assets/mac/*.png` come from the `MacOS9-icons` collection (MIT, Bearz314/Warmwolf; see `assets/mac/LICENSE` and `assets/mac/README.md`). The underlying Mac OS 9 artwork is Apple's.

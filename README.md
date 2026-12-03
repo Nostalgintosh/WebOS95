@@ -66,7 +66,7 @@ This project is multi-licensed under **[MIT / Apache-2.0 / GPL-3.0]** (choose th
 - **Closed-source distribution:** Permitted under **MIT** or **Apache 2.0**; prohibited under **GPL v3**.
 - **Attribution & notices:** You must retain the original copyright and license notices (and document modified files under Apache 2.0 or GPL v3).
 - **Warranty:** Provided "as-is" with no liability.
-- **Not covered:** The Windows logo, Windows 95 icons, `Wallpaper/` and the Mac OS 9 icons in `assets/mac/` belong to their owners and are not licensed here (see [BRIEF.md](./BRIEF.md) section 6).
+- **Not covered:** The Windows logo used by the "Classic Flag" wallpaper, the Windows 95 icons, `Wallpaper/` and the Mac OS 9 icons in `assets/mac/` belong to their owners and are not licensed here (see [BRIEF.md](./BRIEF.md) section 6).
 
 👉 **[Read BRIEF.md](./BRIEF.md)** for the full plain-English compliance breakdown and track comparison before integrating this project.  
 ⚖️ **Official Legal Texts:** [MIT](./licenses/MIT.txt) | [Apache 2.0](./licenses/APACHE-2.0.txt) | [GPL v3](./licenses/GPL-3.0.txt)

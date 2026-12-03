@@ -6,7 +6,8 @@ under the terms of any ONE of the following licenses, at your option:
   * GNU General Public License v3.0 only licenses/GPL-3.0.txt
 
 Exceptions (not covered by the tracks above):
-  * Windows_Logo_(1992-2001).svg and icons/win-icon/ (Windows logo, Microsoft)
+  * Windows_Logo_(1992-2001).svg (Windows logo, Microsoft; used only by the
+    "Classic Flag" wallpaper preset)
   * assets/*.ico (Windows 95 icons, Microsoft)
   * Wallpaper/ (Microsoft wallpapers, images of unknown origin, a saved
     Reddit page)
