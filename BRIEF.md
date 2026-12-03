@@ -13,12 +13,15 @@
 > You are legally **NOT** allowed to use any **Microsoft / Windows** trademarks or copyrighted assets (including the Windows logo, Windows 95 icons, or wallpapers) without Microsoft's explicit permission. Those assets are **not** covered by the `MIT` or `Apache-2.0` tracks—remove or replace them before redistributing.
 
 # BRIEF — Baseline Rights, Intent, & Explanation File
-**Spec Version:** BRIEF-1.0  
 **Project:** WebOS95  
+**Source Revision:** [`672b938c472a`](https://github.com/Nostalgintosh/WebOS95/tree/672b938c472a8d3a70deda370dde5f607e9ccba3)  
+**Version (MiniOS Classic browser extension):** [`1.1.0`](https://github.com/Nostalgintosh/WebOS95/blob/672b938c472a8d3a70deda370dde5f607e9ccba3/manifest.json#L4)  
+**Version (MiniOS Classic npm package):** [`1.1.0`](https://github.com/Nostalgintosh/WebOS95/blob/672b938c472a8d3a70deda370dde5f607e9ccba3/package.json#L3)  
 **Copyright:** Copyright (c) 2026 Nostalgintosh  
 **Available License Tracks:** `MIT` | `Apache-2.0`  
 **SPDX Expression:** `MIT OR Apache-2.0`  
-**Governing Legal Text:** See `/licenses/` directory
+**Governing Legal Text:** [Repository notice](https://github.com/Nostalgintosh/WebOS95/blob/672b938c472a8d3a70deda370dde5f607e9ccba3/LICENSE) | [MIT](https://github.com/Nostalgintosh/WebOS95/blob/672b938c472a8d3a70deda370dde5f607e9ccba3/licenses/MIT.txt) | [Apache-2.0](https://github.com/Nostalgintosh/WebOS95/blob/672b938c472a8d3a70deda370dde5f607e9ccba3/licenses/APACHE-2.0.txt)  
+**Third-Party Notices:** [MacOS9-icons MIT notice](https://github.com/Nostalgintosh/WebOS95/blob/672b938c472a8d3a70deda370dde5f607e9ccba3/assets/mac/LICENSE)
 
 ---
 
