@@ -1,5 +1,7 @@
 # MiniOS Classic
 
+[![BRIEF: Multi-Licensed](https://img.shields.io/badge/BRIEF-Multi--Licensed%20%7C%20Choose%20Track-007EC6?style=flat-square)](./BRIEF.md)
+
 MiniOS Classic is a lightweight, local-first new-tab desktop with two switchable personalities:
 
 - **MiniOS 95** — Windows 95 chrome, taskbar, icons, and wallpaper presets.
@@ -66,6 +68,10 @@ MiniOS Classic is an independent fan project. It is not affiliated with, endorse
 - **Removal requests:** If you own any of this material and want it removed, please [open an issue](../../issues) and it will be taken down.
 
 ## License
+
+> **SOURCE CODE DISCLOSURE NOTICE:**
+> - **Choose `MIT` or `Apache-2.0`:** You **CAN** use and modify this code **without showing your source code**.
+> - **Choose `GPL-3.0`:** You **MUST show your source code** if you modify, change, and distribute this software.
 
 This project is multi-licensed under **[MIT / Apache-2.0 / GPL-3.0]** (choose the track that fits your use case).
 
