@@ -57,6 +57,14 @@ theme macos9
 
 See [INSTALL.md](INSTALL.md) for extension installation and backup details.
 
+## Copyright & Trademark Disclaimer
+
+MiniOS Classic is an independent fan project. It is not affiliated with, endorsed by, or sponsored by Microsoft Corporation, Apple Inc., or Google LLC.
+
+- **Trademarks:** Microsoft, Windows, and Windows 95 are trademarks of Microsoft Corporation. Apple, Macintosh, and Mac OS are trademarks of Apple Inc. Chrome is a trademark of Google LLC. All other trademarks belong to their respective owners. They are used here only to describe the look the project recreates.
+- **Copyrighted artwork:** The Windows logo, Windows 95 icons and wallpapers, and the Mac OS 9 artwork in this repository are the property of their respective copyright holders. They are included for nostalgic, non-commercial purposes, are **not** covered by this project's licenses, and should not be reused without the owners' permission. See [BRIEF.md](./BRIEF.md) section 6 for the full list.
+- **Removal requests:** If you own any of this material and want it removed, please [open an issue](../../issues) and it will be taken down.
+
 ## License
 
 This project is multi-licensed under **[MIT / Apache-2.0 / GPL-3.0]** (choose the track that fits your use case).
