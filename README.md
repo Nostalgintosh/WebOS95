@@ -1,6 +1,6 @@
 # MiniOS Classic
 
-[![BRIEF: Proprietary-Safe](https://img.shields.io/badge/BRIEF-Proprietary--Safe%20(No%20Source%20Disclosure)-2EA44F?style=flat-square)](./BRIEF.md)
+[![BRIEF: Proprietary-Safe](https://img.shields.io/badge/BRIEF-Proprietary--Safe%20%28No%20Source%20Disclosure%29-2EA44F?style=flat-square)](./BRIEF.md)
 
 MiniOS Classic is a lightweight, local-first new-tab desktop with two switchable personalities:
 
@@ -68,6 +68,16 @@ MiniOS Classic is an independent fan project. It is not affiliated with, endorse
 - **Removal requests:** If you own any of this material and want it removed, please [open an issue](../../issues) and it will be taken down.
 
 ## License
+
+<p>
+  <a href="./BRIEF.md">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./licenses/brief-logo-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="./licenses/brief-logo.svg">
+      <img alt="BRIEF — Baseline Rights, Intent, and Explanation File" src="./licenses/brief-logo.svg" width="260">
+    </picture>
+  </a>
+</p>
 
 > **SOURCE CODE DISCLOSURE NOTICE:**  
 > You **CAN** use, modify, and integrate this code into private or commercial projects **without showing your source code**, as long as you keep the original copyright and license notices.
