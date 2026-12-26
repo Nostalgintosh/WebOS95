@@ -1,5 +1,7 @@
 # MiniOS Classic
 
+![MiniOS Classic Windows 95 Edition with the Back to the Classics tagline and pixel art landscape icon over a green hillside](docs/images/MiniOS-Win95.png)
+
 [![BRIEF: Proprietary-Safe](https://img.shields.io/badge/BRIEF-Proprietary--Safe%20%28No%20Source%20Disclosure%29-2EA44F?style=flat-square)](./BRIEF.md)
 
 MiniOS Classic is a lightweight, local-first new-tab desktop with three switchable personalities:
