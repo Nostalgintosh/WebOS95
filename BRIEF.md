@@ -14,14 +14,14 @@
 
 # BRIEF — Baseline Rights, Intent, & Explanation File
 **Project:** WebOS95  
-**Source Revision:** [`9fe14a3af9cd`](https://github.com/Nostalgintosh/WebOS95/tree/9fe14a3af9cdebc33b7940e2b5330873b5a89eca)  
-**Version (MiniOS Classic browser extension):** [`1.2.0`](https://github.com/Nostalgintosh/WebOS95/blob/9fe14a3af9cdebc33b7940e2b5330873b5a89eca/manifest.json#L5)  
-**Version (MiniOS Classic npm package):** [`1.2.0`](https://github.com/Nostalgintosh/WebOS95/blob/9fe14a3af9cdebc33b7940e2b5330873b5a89eca/package.json#L3)  
+**Source Revision:** [`4b763ff680d8`](https://github.com/Nostalgintosh/WebOS95/tree/4b763ff680d839569b999c4f95120905edcdab5a)  
+**Version (MiniOS Classic browser extension):** [`1.3.0`](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/manifest.json#L5)  
+**Version (MiniOS Classic npm package):** [`1.3.0`](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/package.json#L3)  
 **Copyright:** Copyright (c) 2026 Nostalgintosh  
 **Available License Tracks:** `MIT` | `Apache-2.0`  
 **SPDX Expression:** `MIT OR Apache-2.0`  
-**Governing Legal Text:** [Repository notice](https://github.com/Nostalgintosh/WebOS95/blob/9fe14a3af9cdebc33b7940e2b5330873b5a89eca/LICENSE) | [MIT](https://github.com/Nostalgintosh/WebOS95/blob/9fe14a3af9cdebc33b7940e2b5330873b5a89eca/licenses/MIT.txt) | [Apache-2.0](https://github.com/Nostalgintosh/WebOS95/blob/9fe14a3af9cdebc33b7940e2b5330873b5a89eca/licenses/APACHE-2.0.txt)  
-**Third-Party Notices:** [MacOS9-icons MIT notice](https://github.com/Nostalgintosh/WebOS95/blob/9fe14a3af9cdebc33b7940e2b5330873b5a89eca/assets/mac/LICENSE)
+**Governing Legal Text:** [Repository notice](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/LICENSE) | [MIT](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/licenses/MIT.txt) | [Apache-2.0](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/licenses/APACHE-2.0.txt)  
+**Third-Party Notices:** [Navigator sprite provenance](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/assets/navigator/NOTICE.md) | [OpenClippy notice](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/assets/navigator/LICENSE.txt) | [MacOS9-icons MIT notice](https://github.com/Nostalgintosh/WebOS95/blob/4b763ff680d839569b999c4f95120905edcdab5a/assets/mac/LICENSE)
 
 ---
 
