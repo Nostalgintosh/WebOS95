@@ -1,4 +1,655 @@
 (() => {
+  // src/dom.ts
+  function $(selector, root = document) {
+    const node = root.querySelector(selector);
+    if (!node) throw new Error(`Missing required element: ${selector}`);
+    return node;
+  }
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function esc(value) {
+    return String(value).replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    })[character] ?? character);
+  }
+
+  // src/navigatorHelp.ts
+  var preference = "minios.navigator.hideClip";
+  var tips = {
+    home: "Hello, time traveler! Pick a date in UTC and choose Find capture. Wayback may find a page from a different day.",
+    archive: "Check both clocks! Requested is the time you picked. Actual is the capture Wayback found. If the preview is blank, try Open in Brave."
+  };
+  function voiceRank(voice) {
+    const order = [/truvoice.*(?:adult\s*)?male\s*#?\s*3\b/i, /\bFred\b/i, /\bRalph\b/i, /\bAlbert\b/i];
+    const n = order.findIndex((pattern) => pattern.test(voice.name));
+    return n < 0 ? order.length : n;
+  }
+  function navigatorHelp(status, archived) {
+    let hidden = false;
+    try {
+      hidden = localStorage.getItem(preference) === "1";
+    } catch {
+    }
+    const trigger = el("button", "mn-clip"), tip = el("aside", "mn-tip");
+    trigger.type = "button";
+    tip.hidden = true;
+    const title = el("b"), copy = el("p"), sprite = el("div", "mn-wave");
+    sprite.setAttribute("aria-hidden", "true");
+    const controls = el("div", "mn-voice");
+    const choices = el("select");
+    choices.setAttribute("aria-label", "Local voice");
+    const play = el("button", null, "Play voice"), stop = el("button", null, "Stop");
+    const info = el("small");
+    info.setAttribute("role", "status");
+    const hide = el("button"), done = el("button", null, "Got it");
+    for (const button2 of [play, stop, hide, done]) button2.type = "button";
+    function slider(label) {
+      const field = el("label", null, label);
+      const input = el("input");
+      input.type = "range";
+      input.min = "0.6";
+      input.max = "1.4";
+      input.step = "0.1";
+      input.value = "1";
+      field.append(input);
+      controls.append(field);
+      return input;
+    }
+    controls.append(choices, play, stop);
+    const pitch = slider("Pitch"), rate = slider("Rate");
+    controls.append(info);
+    tip.append(sprite, title, copy, controls, hide, done);
+    status.append(trigger, tip);
+    const engine = window.speechSynthesis;
+    let voices = [], speech = null;
+    function updateControls() {
+      play.disabled = !voices.length || !!speech;
+      stop.disabled = !speech;
+      choices.disabled = !voices.length || !!speech;
+      pitch.disabled = rate.disabled = !voices.length || !!speech;
+    }
+    function refreshVoices() {
+      if (tip.hidden || speech) return;
+      const previous = choices.value;
+      voices = (typeof SpeechSynthesisUtterance === "undefined" ? [] : engine?.getVoices() || []).filter((v) => v.localService && /^en\b/i.test(v.lang)).sort((a, b) => voiceRank(a) - voiceRank(b));
+      choices.replaceChildren(...voices.map((v) => new Option(v.name, v.voiceURI)));
+      if (voices.some((v) => v.voiceURI === previous)) choices.value = previous;
+      if (!voices.length) choices.append(new Option("No local English voice", ""));
+      choices.onchange = () => {
+        const voice = voices[choices.selectedIndex];
+        info.textContent = !voice ? "Voice unavailable. Text tips still work." : voiceRank(voice) === 0 ? "Local TruVoice" : "Local fallback \xB7 " + voice.name;
+      };
+      choices.dispatchEvent(new Event("change"));
+      updateControls();
+    }
+    function silence() {
+      if (speech) {
+        speech = null;
+        engine.cancel();
+        info.textContent = "Stopped";
+      }
+      updateControls();
+    }
+    play.onclick = () => {
+      const voice = voices[choices.selectedIndex];
+      if (tip.hidden || !voice?.localService || speech) return;
+      const line = new SpeechSynthesisUtterance(archived() ? tips.archive : tips.home);
+      line.voice = voice;
+      line.lang = voice.lang;
+      line.pitch = +pitch.value;
+      line.rate = +rate.value;
+      speech = line;
+      updateControls();
+      info.textContent = "Playing locally \xB7 " + voice.name;
+      function finish(message) {
+        if (speech !== line) return;
+        speech = null;
+        info.textContent = message;
+        updateControls();
+      }
+      line.onend = () => finish("Finished");
+      line.onerror = () => finish("Voice unavailable. Choose another local voice.");
+      try {
+        engine.speak(line);
+      } catch {
+        finish("Could not play this voice.");
+      }
+    };
+    stop.onclick = silence;
+    function appearance() {
+      trigger.classList.toggle("plain", hidden);
+      trigger.textContent = hidden ? "Tips" : "";
+      trigger.title = hidden ? "Browsing tips" : "Ask Clippy for a browsing tip";
+      trigger.setAttribute("aria-label", trigger.title);
+      trigger.setAttribute("aria-expanded", String(!tip.hidden));
+      hide.textContent = hidden ? "Show Clippy" : "Hide Clippy";
+      sprite.hidden = hidden;
+      title.textContent = hidden ? "Browsing tip" : "A tip from Clippy";
+    }
+    function dismiss() {
+      silence();
+      tip.hidden = true;
+      sprite.classList.remove("wave");
+      trigger.setAttribute("aria-expanded", "false");
+      engine?.removeEventListener("voiceschanged", refreshVoices);
+    }
+    trigger.onclick = () => {
+      if (!tip.hidden) {
+        dismiss();
+        return;
+      }
+      tip.hidden = false;
+      appearance();
+      copy.textContent = archived() ? tips.archive : tips.home;
+      if (!hidden) sprite.classList.add("wave");
+      engine?.addEventListener("voiceschanged", refreshVoices);
+      refreshVoices();
+    };
+    hide.onclick = () => {
+      hidden = !hidden;
+      try {
+        localStorage.setItem(preference, hidden ? "1" : "0");
+      } catch {
+      }
+      dismiss();
+      appearance();
+    };
+    done.onclick = dismiss;
+    appearance();
+    function visibility() {
+      if (document.hidden) dismiss();
+    }
+    document.addEventListener("visibilitychange", visibility);
+    return { dismiss, close() {
+      dismiss();
+      document.removeEventListener("visibilitychange", visibility);
+    } };
+  }
+
+  // src/tlds.ts
+  var publicRoots = new Set(`
+aaa aarp abb abbott abbvie abc able abogado abudhabi ac academy accenture accountant accountants aco
+actor ad ads adult ae aeg aero aetna af afl africa ag agakhan agency ai
+aig airbus airforce airtel akdn al alibaba alipay allfinanz allstate ally alsace alstom am amazon
+americanexpress americanfamily amex amfam amica amsterdam analytics android anquan anz ao aol apartments app apple
+aq aquarelle ar arab aramco archi army arpa art arte as asda asia associates at
+athleta attorney au auction audi audible audio auspost author auto autos aw aws ax axa
+az azure ba baby baidu banamex band bank bar barcelona barclaycard barclays barefoot bargains baseball
+basketball bauhaus bayern bb bbc bbt bbva bcg bcn bd be beats beauty beer berlin
+best bestbuy bet bf bg bh bharti bi bible bid bike bing bingo bio biz
+bj black blackfriday blockbuster blog bloomberg blue bm bms bmw bn bnpparibas bo boats boehringer
+bofa bom bond boo book booking bosch bostik boston bot boutique box br bradesco bridgestone
+broadway broker brother brussels bs bt build builders business buy buzz bv bw by bz
+bzh ca cab cafe cal call calvinklein cam camera camp canon capetown capital capitalone car
+caravan cards care career careers cars casa case cash casino cat catering catholic cba cbn
+cbre cc cd center ceo cern cf cfa cfd cg ch chanel channel charity chase
+chat cheap chintai christmas chrome church ci cipriani circle cisco citadel citi citic city ck
+cl claims cleaning click clinic clinique clothing cloud club clubmed cm cn co coach codes
+coffee college cologne com commbank community company compare computer comsec condos construction consulting contact contractors
+cooking cool coop corsica country coupon coupons courses cpa cr credit creditcard creditunion cricket crown
+crs cruise cruises cu cuisinella cv cw cx cy cymru cyou cz dad dance data
+date dating datsun day dclk dds de deal dealer deals degree delivery dell deloitte delta
+democrat dental dentist desi design dev dhl diamonds diet digital direct directory discount discover dish
+diy dj dk dm dnp do docs doctor dog domains dot download drive dtv dubai
+dupont durban dvag dvr dz earth eat ec eco edeka edu education ee eg email
+emerck energy engineer engineering enterprises epson equipment er ericsson erni es esq estate et eu
+eurovision eus events exchange expert exposed express extraspace fage fail fairwinds faith family fan fans
+farm farmers fashion fast fedex feedback ferrari ferrero fi fidelity fido film final finance financial
+fire firestone firmdale fish fishing fit fitness fj fk flickr flights flir florist flowers fly
+fm fo foo food football ford forex forsale forum foundation fox fr free fresenius frl
+frogans frontier ftr fujitsu fun fund furniture futbol fyi ga gal gallery gallo gallup game
+games gap garden gay gb gbiz gd gdn ge gea gent genting george gf gg
+ggee gh gi gift gifts gives giving gl glass gle global globo gm gmail gmbh
+gmo gmx gn godaddy gold goldpoint golf goodyear goog google gop got gov gp gq
+gr grainger graphics gratis green gripe grocery group gs gt gu gucci guge guide guitars
+guru gw gy hair hamburg hangout haus hbo hdfc hdfcbank health healthcare help here hermes
+hiphop hisamitsu hitachi hiv hk hkt hm hn hockey holdings holiday homedepot homegoods homes homesense
+honda horse hospital host hosting hot hotels hotmail house how hr hsbc ht hu hughes
+hyatt hyundai ibm icbc ice icu id ie ieee ifm ikano il im imamat imdb
+immo immobilien in inc industries infiniti info ing ink institute insurance insure int international intuit
+investments io ipiranga iq ir irish is ismaili ist istanbul it itau itv jaguar java
+jcb je jeep jetzt jewelry jio jll jm jmp jnj jo jobs joburg jot joy
+jp jpmorgan jprs juegos kaufen kddi ke kerryhotels kerryproperties kfh kg kh ki kia kids
+kim kindle kitchen kiwi km kn koeln komatsu kosher kp kpmg kpn kr krd kred
+kuokgroup kw ky kyoto kz la lacaixa lamborghini lamer land landrover lanxess lasalle lat latino
+latrobe law lawyer lb lc lds lease leclerc lefrak legal lego lexus lgbt li lidl
+life lifeinsurance lifestyle lighting like lilly limited limo lincoln link live living lk llc llp
+loan loans locker locus lol london lotte lotto love lpl lplfinancial lr ls lt ltd
+ltda lu lundbeck luxe luxury lv ly ma madrid maif maison makeup man management mango
+map market marketing markets marriott marshalls mattel mba mc mckinsey md me med media meet
+melbourne meme memorial men menu merck merckmsd mg mh miami microsoft mil mini mint mit
+mitsubishi mk ml mlb mls mm mma mn mo mobi mobile moda moe moi mom
+monash money monster mormon mortgage moscow moto motorcycles mov movie mp mq mr ms msd
+mt mtn mtr mu museum music mv mw mx my mz na nab nagoya name
+navy nba nc ne nec net netbank netflix network neustar new news next nextdirect nexus
+nf nfl ng ngo nhk ni nico nike nikon ninja nissan nissay nl no nokia
+norton now nowruz nowtv np nr nra nrw ntt nu nyc nz obi observer office
+okinawa olayan olayangroup ollo om omega one ong onl online ooo open oracle orange org
+organic origins osaka otsuka ott ovh pa page panasonic paris pars partners parts party pay
+pccw pe pet pf pfizer pg ph pharmacy phd philips phone photo photography photos physio
+pics pictet pictures pid pin ping pink pioneer pizza pk pl place play playstation plumbing
+plus pm pn pnc pohl poker politie porn post pr praxi press prime pro prod
+productions prof progressive promo properties property protection pru prudential ps pt pub pw pwc py
+qa qpon quebec quest racing radio re read realestate realtor realty recipes red redumbrella rehab
+reise reisen reit reliance ren rent rentals repair report republican rest restaurant review reviews rexroth
+rich richardli ricoh ril rio rip ro rocks rodeo rogers room rs rsvp ru rugby
+ruhr run rw rwe ryukyu sa saarland safe safety sakura sale salon samsclub samsung sandvik
+sandvikcoromant sanofi sap sarl sas save saxo sb sbi sbs sc scb schaeffler schmidt scholarships
+school schule schwarz science scot sd se search seat secure security seek select sener services
+seven sew sex sexy sfr sg sh shangrila sharp shell shia shiksha shoes shop shopping
+shouji show si silk sina singles site sj sk ski skin sky skype sl sling
+sm smart smile sn sncf so soccer social softbank software sohu solar solutions song sony
+soy spa space sport spot sr srl ss st stada staples star statebank statefarm stc
+stcgroup stockholm storage store stream studio study style su sucks supplies supply support surf surgery
+suzuki sv swatch swiss sx sy sydney systems sz tab taipei talk taobao target tatamotors
+tatar tattoo tax taxi tc tci td tdk team tech technology tel temasek tennis teva
+tf tg th thd theater theatre tiaa tickets tienda tips tires tirol tj tjmaxx tjx
+tk tkmaxx tl tm tmall tn to today tokyo tools top toray toshiba total tours
+town toyota toys tr trade trading training travel travelers travelersinsurance trust trv tt tube tui
+tunes tushu tv tvs tw tz ua ubank ubs ug uk unicom university uno uol
+ups us uy uz va vacations vana vanguard vc ve vegas ventures verisign versicherung vet
+vg vi viajes video vig viking villas vin vip virgin visa vision viva vivo vlaanderen
+vn vodka volvo vote voting voto voyage vu wales walmart walter wang wanggou watch watches
+weather weatherchannel web webcam weber website wed wedding weibo weir wf whoswho wien wiki williamhill
+win windows wine winners wme woodside work works world wow ws wtc wtf xbox xerox
+xin xn--11b4c3d xn--1ck2e1b xn--1qqw23a xn--2scrj9c xn--30rr7y xn--3bst00m xn--3ds443g xn--3e0b707e xn--3hcrj9c xn--3pxu8k xn--42c2d9a xn--45br5cyl xn--45brj9c xn--45q11c
+xn--4dbrk0ce xn--4gbrim xn--54b7fta0cc xn--55qw42g xn--55qx5d xn--5su34j936bgsg xn--5tzm5g xn--6frz82g xn--6qq986b3xl xn--80adxhks xn--80ao21a xn--80aqecdr1a xn--80asehdb xn--80aswg xn--8y0a063a
+xn--90a3ac xn--90ae xn--90ais xn--9dbq2a xn--9et52u xn--9krt00a xn--b4w605ferd xn--bck1b9a5dre4c xn--c1avg xn--c2br7g xn--cck2b3b xn--cckwcxetd xn--cg4bki xn--clchc0ea0b2g2a9gcd xn--czr694b
+xn--czrs0t xn--czru2d xn--d1acj3b xn--d1alf xn--e1a4c xn--eckvdtc9d xn--efvy88h xn--fct429k xn--fhbei xn--fiq228c5hs xn--fiq64b xn--fiqs8s xn--fiqz9s xn--fjq720a xn--flw351e
+xn--fpcrj9c3d xn--fzc2c9e2c xn--fzys8d69uvgm xn--g2xx48c xn--gckr3f0f xn--gecrj9c xn--gk3at1e xn--h2breg3eve xn--h2brj9c xn--h2brj9c8c xn--hxt814e xn--i1b6b1a6a2e xn--imr513n xn--io0a7i xn--j1aef
+xn--j1amh xn--j6w193g xn--jlq480n2rg xn--jvr189m xn--kcrx77d1x4a xn--kprw13d xn--kpry57d xn--kput3i xn--l1acc xn--lgbbat1ad8j xn--mgb9awbf xn--mgba3a3ejt xn--mgba3a4f16a xn--mgba7c0bbn0a xn--mgbaam7a8h
+xn--mgbab2bd xn--mgbah1a3hjkrd xn--mgbai9azgqp6j xn--mgbayh7gpa xn--mgbbh1a xn--mgbbh1a71e xn--mgbc0a9azcg xn--mgbca7dzdo xn--mgbcpq6gpa1a xn--mgberp4a5d4ar xn--mgbgu82a xn--mgbi4ecexp xn--mgbpl2fh xn--mgbt3dhd xn--mgbtx2b
+xn--mgbx4cd0ab xn--mix891f xn--mk1bu44c xn--mxtq1m xn--ngbc5azd xn--ngbe9e0a xn--ngbrx xn--node xn--nqv7f xn--nqv7fs00ema xn--nyqy26a xn--o3cw4h xn--ogbpf8fl xn--otu796d xn--p1acf
+xn--p1ai xn--pgbs0dh xn--pssy2u xn--q7ce6a xn--q9jyb4c xn--qcka1pmc xn--qxa6a xn--qxam xn--rhqv96g xn--rovu88b xn--rvc1e0am3e xn--s9brj9c xn--ses554g xn--t60b56a xn--tckwe
+xn--tiq49xqyj xn--unup4y xn--vermgensberater-ctb xn--vermgensberatung-pwb xn--vhquv xn--vuq861b xn--w4r85el8fhu5dnra xn--w4rs40l xn--wgbh1c xn--wgbl6a xn--xhq521b xn--xkc2al3hye2a xn--xkc2dl3a5ee0h xn--y9a3aq xn--yfro4i67o
+xn--ygbi2ammx xn--zfr164b xxx xyz yachts yahoo yamaxun yandex ye yodobashi yoga yokohama you youtube yt
+yun za zappos zara zero zip zm zone zuerich zw
+`.trim().split(/\s+/));
+
+  // src/wayback.ts
+  function webAddress(raw) {
+    const value = raw.trim();
+    if (!value || /[\s\\]/.test(value)) throw Error("Enter a public website address.");
+    const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : "https://" + value);
+    const host = url.hostname.replace(/\.$/, "");
+    const parts = host.split(".");
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port || parts.length < 2 || !publicRoots.has(parts.at(-1)) || parts.some((part) => !/^([a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])$/.test(part)) || /(^|\.)(localhost|intranet|internal|local|localdomain|lan|home|corp|nip\.io|sslip\.io|localtest\.me|lvh\.me|home\.arpa|example\.(org|com|net))($|\.)/.test(host) || /(^|[.-])\d{1,3}([.-]\d{1,3}){3}($|[.-])/.test(host))
+      throw Error("Use a public HTTP or HTTPS domain without credentials, IP addresses or custom ports.");
+    url.hostname = host;
+    return url.href;
+  }
+  function archiveAddress(raw) {
+    const url = new URL(webAddress(raw));
+    if (url.search) throw Error("Remove the query string before sharing this address with Wayback.");
+    url.hash = "";
+    return url.href;
+  }
+  function utcStamp(input) {
+    const value = input.length === 16 ? input + ":00" : input;
+    const date = /* @__PURE__ */ new Date(value + "Z");
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(value) || !Number.isFinite(+date) || date.toISOString().slice(0, 19) !== value || +date > Date.now() || date.getUTCFullYear() < 1990)
+      throw Error("Choose a valid past date and time in UTC, from 1990 onward.");
+    return value.replace(/\D/g, "");
+  }
+  function isoTime(stamp) {
+    return stamp.replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/, "$1-$2-$3T$4:$5:$6");
+  }
+  function waybackLink(url, stamp) {
+    if (!/^\d{14}$/.test(stamp)) throw Error("Invalid archive date.");
+    return "https://web.archive.org/web/" + stamp + "/" + archiveAddress(url);
+  }
+  async function closestCapture(url, stamp, signal) {
+    const params = new URLSearchParams({ url: archiveAddress(url), timestamp: stamp });
+    const result = await fetch("https://archive.org/wayback/available?" + params, {
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      redirect: "error",
+      signal
+    });
+    if (!result.ok) throw Error("Archive service returned HTTP " + result.status);
+    const body = await result.json();
+    if (body?.error) throw Error(body.error.code === "timeout" ? "Lookup timed out" : "Archive service error");
+    const snapshots = body?.archived_snapshots;
+    if (!snapshots || typeof snapshots !== "object" || Array.isArray(snapshots)) throw Error("Unexpected archive reply");
+    const capture = snapshots.closest;
+    if (!capture || capture.available === false) return null;
+    const actual = String(capture.timestamp);
+    if (!capture.available || String(capture.status) !== "200" || utcStamp(isoTime(actual)) !== actual)
+      throw Error("Invalid archive result");
+    const replay = new URL(capture.url);
+    const prefix = "/web/" + actual + "/";
+    if (!/^https?:$/.test(replay.protocol) || replay.hostname !== "web.archive.org" || replay.port || replay.username || replay.password || !replay.pathname.startsWith(prefix))
+      throw Error("Unexpected replay address");
+    return { actual, href: waybackLink(replay.pathname.slice(prefix.length) + replay.search, actual) };
+  }
+  var gallery = [
+    ["NCSA Mosaic", "http://www.ncsa.uiuc.edu/SDG/Software/Mosaic/", "19961220005222"],
+    ["Netscape", "http://www28.netscape.com/", "19970101040026"],
+    ["Internet Explorer", "http://microsoft.com/ie/", "19981207070512"],
+    ["Mozilla", "http://www.mozilla.org/", "20000125153750"]
+  ];
+
+  // src/navigator.ts
+  var storageKey = "minios.navigator.v1";
+  var empty = () => ({ History: [], Favorites: [] });
+  function clearNavigator() {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+    }
+  }
+  function library() {
+    try {
+      const data = JSON.parse(localStorage.getItem(storageKey) || "null");
+      if (Array.isArray(data?.History) && Array.isArray(data?.Favorites)) return data;
+    } catch {
+    }
+    return empty();
+  }
+  var same = (a, b) => a.url === b.url && a.stamp === b.stamp;
+  var when = (stamp) => isoTime(stamp).replace("T", " ") + " UTC";
+  function button(label, action) {
+    const b = el("button", null, label);
+    b.type = "button";
+    b.onclick = action;
+    return b;
+  }
+  function mountNavigator(body, root, folderIcon) {
+    const nav = el("div", "mini-nav");
+    const toolbar = el("div", "mn-tools");
+    const globe = el("img", "mn-globe");
+    globe.src = "assets/navigator.svg";
+    globe.alt = "Mini Navigator";
+    const back = button("\u25C0 Back", () => step(-1)), forward = button("Forward \u25B6", () => step(1));
+    const reload = button("Reload", () => render(true));
+    const home = button("Home", () => push({ folder: root() }));
+    const star = button("\u2606 Save", toggleFavorite);
+    star.title = "Toggle local favorite for the current page";
+    const outside = button("Open in Brave \u2197", () => {
+      try {
+        const href = destination || webAddress(locationBox.value);
+        window.open(href, "_blank", "noopener,noreferrer");
+      } catch (e) {
+        message(e.message);
+      }
+    });
+    toolbar.append(
+      back,
+      forward,
+      reload,
+      home,
+      star,
+      button("Favorites", () => push({ shelf: "Favorites" })),
+      button("History", () => push({ shelf: "History" })),
+      globe
+    );
+    const address = el("form", "mn-row");
+    const locationBox = el("input");
+    locationBox.type = "text";
+    locationBox.autocomplete = "off";
+    locationBox.spellcheck = false;
+    locationBox.placeholder = "Enter a public web address";
+    locationBox.setAttribute("aria-label", "Location");
+    const live = button("Go live", () => visit(locationBox.value));
+    address.append(el("b", null, "Location"), locationBox, live, outside);
+    address.onsubmit = (e) => {
+      e.preventDefault();
+      visit(locationBox.value);
+    };
+    locationBox.oninput = () => {
+      if (controller && !controller.signal.aborted && !pane.childElementCount) {
+        cancel();
+        report.textContent = "Address changed \xB7 Choose Find capture to look up the new address.";
+      }
+      destination = "";
+      outside.disabled = !locationBox.value.trim();
+    };
+    const timebar = el("div", "mn-row mn-time");
+    const date = el("input");
+    date.type = "datetime-local";
+    date.step = "1";
+    date.value = "1997-01-01T00:00:00";
+    date.setAttribute("aria-label", "Archive date and time UTC");
+    timebar.append(
+      el("b", null, "Wayback \xB7 UTC"),
+      date,
+      button("Find capture", () => visit(locationBox.value, date.value)),
+      el("small", null, "Sends this public address and time to Internet Archive.")
+    );
+    const report = el("div", "mn-report");
+    report.setAttribute("role", "status");
+    const pane = el("div", "mn-page in");
+    const status = el("div", "mn-status");
+    const note = el("span"), privacy = el("span", null, "Local history");
+    status.append(note, privacy);
+    const help = navigatorHelp(status, () => {
+      const page = stack[index];
+      return "url" in page && !!page.stamp;
+    });
+    nav.append(toolbar, address, timebar, report, pane, status);
+    body.append(nav);
+    let stack = [{ folder: root() }], index = 0, destination = "", revision = 0;
+    let controller, timer, previewTimer;
+    function cancel() {
+      revision++;
+      controller?.abort();
+      clearTimeout(timer);
+      clearTimeout(previewTimer);
+      globe.classList.remove("busy");
+    }
+    function message(text) {
+      note.textContent = text;
+    }
+    function save(data) {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(data));
+        return true;
+      } catch {
+        privacy.textContent = "Storage unavailable";
+        return false;
+      }
+    }
+    function favoriteLabel() {
+      const page = stack[index];
+      star.disabled = !("url" in page);
+      star.textContent = !star.disabled && library().Favorites.some((f) => same(f, page)) ? "\u2605 Saved" : "\u2606 Save";
+    }
+    function toggleFavorite() {
+      const page = stack[index];
+      if (!("url" in page)) return;
+      const data = library(), found = data.Favorites.some((f) => same(f, page));
+      data.Favorites = found ? data.Favorites.filter((f) => !same(f, page)) : [page, ...data.Favorites];
+      if (save(data)) favoriteLabel();
+    }
+    function step(delta) {
+      if (!stack[index + delta]) return;
+      index += delta;
+      void render(false);
+    }
+    function push(page) {
+      stack = stack.slice(0, index + 1);
+      index = stack.push(page) - 1;
+      if ("url" in page) {
+        const data = library();
+        data.History = [page, ...data.History.filter((h) => !same(h, page))].slice(0, 100);
+        save(data);
+      }
+      void render(true);
+    }
+    function visit(raw, selected) {
+      try {
+        push(selected === void 0 ? { url: webAddress(raw) } : { url: archiveAddress(raw), stamp: utcStamp(selected) });
+      } catch (e) {
+        message(e.message);
+      }
+    }
+    function preview(href, id) {
+      const frame = el("iframe");
+      message("Loading isolated preview\u2026 If blocked, use Open in Brave.");
+      frame.title = "Isolated website preview";
+      frame.setAttribute("sandbox", "");
+      frame.referrerPolicy = "no-referrer";
+      globe.classList.add("busy");
+      const finish = () => {
+        if (revision !== id) return;
+        globe.classList.remove("busy");
+        message("Isolated preview \xB7 If blank or blocked, use Open in Brave.");
+      };
+      frame.onload = finish;
+      frame.onerror = finish;
+      previewTimer = window.setTimeout(finish, 1e4);
+      frame.src = href;
+      pane.replaceChildren(frame);
+    }
+    function showFolder(folder) {
+      const banner = el("div", "mn-banner");
+      const logo = globe.cloneNode();
+      banner.append(logo, el("strong", null, "Mini Navigator"), el("span", null, "HOME"));
+      const content = el("div", "mn-content");
+      const folders = el("section");
+      folders.append(el("h3", null, folder === root() ? "My MiniOS folders" : folder.name));
+      const grid = el("div", "mn-grid");
+      for (const n of folder.children) {
+        const b = button(n.name, () => n.type === "folder" ? push({ folder: n }) : visit(n.url));
+        const icon = el("img");
+        icon.src = n.type === "folder" ? folderIcon : "assets/navigator.svg";
+        icon.alt = "";
+        b.prepend(icon);
+        grid.append(b);
+      }
+      if (!folder.children.length) grid.append("Empty folder");
+      folders.append(grid);
+      if (folder === root()) {
+        const first = button("Explore the WWW Virtual Library", () => visit("https://www.vlib.org/"));
+        first.title = "Live \xB7 Web directory";
+        folders.append(el("h3", "mn-feature", "On the Web"), first);
+      }
+      const museum = el("section", "mn-museum");
+      museum.append(el("h3", null, "Browser time machine"), el("p", null, "Choose a saved Wayback date. This desktop simulates a browser. The captures come from Internet Archive."));
+      for (const [name, url, stamp] of gallery) {
+        const entry = button(name, () => visit(url, isoTime(stamp)));
+        entry.prepend(el("b", null, stamp.slice(0, 4)));
+        const direct = el("a", null, "Brave \u2197");
+        direct.href = waybackLink(url, stamp);
+        direct.title = "Open " + when(stamp) + " in Wayback";
+        direct.target = "_blank";
+        direct.rel = "noopener noreferrer";
+        const row = el("div", "mn-era");
+        row.append(entry, direct);
+        museum.append(row);
+      }
+      content.append(folders, museum);
+      pane.append(banner, content);
+    }
+    async function render(request) {
+      cancel();
+      const id = revision;
+      help.dismiss();
+      const page = stack[index];
+      back.disabled = index === 0;
+      forward.disabled = index === stack.length - 1;
+      destination = "";
+      locationBox.value = "";
+      outside.disabled = true;
+      favoriteLabel();
+      report.textContent = "";
+      pane.replaceChildren();
+      pane.scrollTop = 0;
+      message("Ready");
+      if ("folder" in page) {
+        showFolder(page.folder);
+        return;
+      }
+      if ("shelf" in page) {
+        const shelf = el("section", "mn-library");
+        pane.append(shelf);
+        shelf.append(el("h3", null, page.shelf + " \xB7 This browser only"));
+        const rows = library()[page.shelf];
+        if (!rows.length) shelf.append("Nothing saved yet.");
+        for (const row of rows) {
+          const line = el("div");
+          line.append(
+            button(
+              (row.stamp ? "Wayback \xB7 " + when(row.stamp) : "Live") + " \u2014 " + row.url,
+              () => visit(row.url, row.stamp ? isoTime(row.stamp) : void 0)
+            ),
+            button("Remove", () => {
+              const data = library();
+              data[page.shelf] = data[page.shelf].filter((f) => !same(f, row));
+              if (save(data)) void render(false);
+            })
+          );
+          shelf.append(line);
+        }
+        return;
+      }
+      locationBox.value = page.url;
+      outside.disabled = false;
+      if (!page.stamp) {
+        destination = page.url;
+        report.textContent = "Live \xB7 " + new URL(page.url).host;
+        preview(destination, id);
+        return;
+      }
+      date.value = isoTime(page.stamp);
+      destination = waybackLink(page.url, page.stamp);
+      const requested = "Requested " + when(page.stamp);
+      const fallback = (reason) => {
+        report.textContent = requested + "  \xB7  " + reason;
+        const box = el("section", "mn-library");
+        box.append(el("h3", null, reason), el("p", null, "Open the requested date in Brave to check the Wayback calendar or try a nearby capture."));
+        const link = el("a", null, destination);
+        link.href = destination;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        box.append(link);
+        pane.replaceChildren(box);
+        message("No live page substituted.");
+      };
+      if (!request) {
+        fallback("Select Find capture to look up this date again");
+        return;
+      }
+      report.textContent = requested + "  \xB7  Looking up nearest capture\u2026";
+      globe.classList.add("busy");
+      controller = new AbortController();
+      const current = controller;
+      timer = window.setTimeout(() => current.abort(), 1e4);
+      try {
+        const capture = await closestCapture(page.url, page.stamp, current.signal);
+        if (id !== revision) return;
+        if (!capture) {
+          fallback("No snapshot found");
+          return;
+        }
+        destination = capture.href;
+        report.textContent = requested + "  \xB7  Actual capture " + when(capture.actual);
+        preview(destination, id);
+      } catch (error) {
+        const timedOut = current.signal.aborted || error.message === "Lookup timed out";
+        if (id === revision) fallback(!navigator.onLine ? "Offline" : timedOut ? "Lookup timed out" : "Archive lookup unavailable");
+      } finally {
+        if (id === revision) {
+          clearTimeout(timer);
+          if (!pane.querySelector("iframe")) globe.classList.remove("busy");
+        }
+      }
+    }
+    void render(false);
+    return { dismiss: help.dismiss, close() {
+      cancel();
+      help.close();
+    } };
+  }
+
   // src/themes.ts
   var AS_EXTENSION = /^(chrome|moz)-extension:$/.test(location.protocol);
   var WINDOWS_LOGO = "Windows_Logo_(1992-2001).svg";
@@ -198,28 +849,6 @@
       window.removeEventListener("focus", schedule);
       events.forEach((e) => e.removeListener(schedule));
     };
-  }
-
-  // src/dom.ts
-  function $(selector, root = document) {
-    const node = root.querySelector(selector);
-    if (!node) throw new Error(`Missing required element: ${selector}`);
-    return node;
-  }
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
-  function esc(value) {
-    return String(value).replace(/[&<>"']/g, (character) => ({
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;"
-    })[character] ?? character);
   }
 
   // src/coto.ts
@@ -807,7 +1436,7 @@ functio entero main() {
   var SPEAKER_OFF = svg2(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3z" fill="#8496a6"/><path d="m16 9 6 6M22 9l-6 6" stroke="#c0392b" stroke-width="2"/></svg>`);
   var APPS = [
     { id: "files", label: "File Manager", kind: "explorer", title: "Browse the system root" },
-    { id: "web", label: "Web Browser", kind: null, title: "Type an address or a search" },
+    { id: "web", label: "Mini Navigator", kind: "navigator", title: "Browse live sites or Wayback captures" },
     { id: "notes", label: "Notes", kind: "notepad", title: "Open the scratch pad" },
     { id: "terminal", label: "Terminal", kind: "terminal", title: "Open a terminal" },
     { id: "editor", label: "Text Editor", kind: "npp", title: "Open MiniEditor" },
@@ -894,10 +1523,10 @@ functio entero main() {
     const menuStrip = el("div", "coto-menus");
     menuStrip.setAttribute("role", "menubar");
     MENUS.forEach((entry) => {
-      const button = el("button", "coto-menu" + (entry.name === "system" ? " coto-menu--brand" : ""), entry.label);
-      button.type = "button";
-      button.setAttribute("role", "menuitem");
-      button.addEventListener("pointerdown", (event) => {
+      const button2 = el("button", "coto-menu" + (entry.name === "system" ? " coto-menu--brand" : ""), entry.label);
+      button2.type = "button";
+      button2.setAttribute("role", "menuitem");
+      button2.addEventListener("pointerdown", (event) => {
         event.preventDefault();
         event.stopPropagation();
         const wasOpen = openMenu === entry.name;
@@ -910,23 +1539,23 @@ functio entero main() {
           hooks.openLauncher();
           return;
         }
-        const box = button.getBoundingClientRect();
+        const box = button2.getBoundingClientRect();
         hooks.showMenu(box.left, box.bottom + 2, entry.name === "windows" ? windowEntries() : hooks.menuEntries(entry.name));
       });
-      menuStrip.appendChild(button);
+      menuStrip.appendChild(button2);
     });
     const spaces = el("div", "coto-spaces");
     spaces.setAttribute("role", "group");
     spaces.setAttribute("aria-label", "Workspaces");
     const spaceButtons = [];
     for (let n = 1; n <= WORKSPACES; n++) {
-      const button = el("button", "coto-space", String(n));
-      button.type = "button";
-      button.title = `Workspace ${n}`;
-      button.setAttribute("aria-label", `Workspace ${n}`);
-      button.onclick = () => setWorkspace(n);
-      spaceButtons.push(button);
-      spaces.appendChild(button);
+      const button2 = el("button", "coto-space", String(n));
+      button2.type = "button";
+      button2.title = `Workspace ${n}`;
+      button2.setAttribute("aria-label", `Workspace ${n}`);
+      button2.onclick = () => setWorkspace(n);
+      spaceButtons.push(button2);
+      spaces.appendChild(button2);
     }
     menubar.append(menuStrip, spaces);
     chrome2.append(panels, menubar);
@@ -1076,12 +1705,12 @@ functio entero main() {
         tile.led.classList.toggle("is-on", running);
         tile.art.src = hooks.appIcon(tile.app.id);
       });
-      spaceButtons.forEach((button, index) => {
+      spaceButtons.forEach((button2, index) => {
         const n = index + 1;
         const used = hooks.windows().some((w) => workspaceOf(w) === n);
-        button.classList.toggle("is-on", n === workspace);
-        button.classList.toggle("is-used", used && n !== workspace);
-        button.setAttribute("aria-pressed", String(n === workspace));
+        button2.classList.toggle("is-on", n === workspace);
+        button2.classList.toggle("is-used", used && n !== workspace);
+        button2.setAttribute("aria-pressed", String(n === workspace));
       });
       systemsPanel.led.classList.toggle("is-warn", open.length > 6);
       systemsPanel.led.classList.toggle("is-on", open.length <= 6);
@@ -1436,6 +2065,7 @@ functio entero main() {
     async function wipe() {
       clearTimeout(saveTimer);
       await stateStore.clear();
+      clearNavigator();
     }
     let saveTimer = null;
     function save() {
@@ -1459,20 +2089,20 @@ functio entero main() {
         return null;
       }
     }
-    function queueTone(context, when, frequency, endFrequency, duration, type, level) {
+    function queueTone(context, when2, frequency, endFrequency, duration, type, level) {
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       const volume = Math.max(0, Math.min(1, state.soundVolume / 100));
       const peak = Math.max(1e-4, level * volume);
       oscillator.type = type;
-      oscillator.frequency.setValueAtTime(Math.max(20, frequency), when);
-      oscillator.frequency.exponentialRampToValueAtTime(Math.max(20, endFrequency), when + duration);
-      gain.gain.setValueAtTime(1e-4, when);
-      gain.gain.exponentialRampToValueAtTime(peak, when + Math.min(0.025, duration * 0.18));
-      gain.gain.exponentialRampToValueAtTime(1e-4, when + duration);
+      oscillator.frequency.setValueAtTime(Math.max(20, frequency), when2);
+      oscillator.frequency.exponentialRampToValueAtTime(Math.max(20, endFrequency), when2 + duration);
+      gain.gain.setValueAtTime(1e-4, when2);
+      gain.gain.exponentialRampToValueAtTime(peak, when2 + Math.min(0.025, duration * 0.18));
+      gain.gain.exponentialRampToValueAtTime(1e-4, when2 + duration);
       oscillator.connect(gain).connect(context.destination);
-      oscillator.start(when);
-      oscillator.stop(when + duration + 0.02);
+      oscillator.start(when2);
+      oscillator.stop(when2 + duration + 0.02);
     }
     function renderSystemSound(context, sound) {
       const now = context.currentTime + 8e-3;
@@ -1744,6 +2374,7 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
         if (last) focusWin(last);
       };
       w.minimize = () => {
+        w.onMinimize?.();
         playSystemSound("click");
         w.min = true;
         node.classList.add("min");
@@ -2226,8 +2857,21 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
       }
       if (!moveNode(n, dest)) say("That move isn't possible.", "Move");
     }
+    const navigatorIcon = "assets/navigator.svg";
+    function openNavigator() {
+      const existing = wins.find((w2) => w2.kind === "navigator");
+      if (existing) {
+        focusWin(existing);
+        return;
+      }
+      const w = makeWindow({ title: "Mini Navigator", icon: navigatorIcon, kind: "navigator", w: 842, h: 554 });
+      const browser = mountNavigator(w.body, () => state.fs, ICONS.folder);
+      w.onClose = browser.close;
+      w.onMinimize = browser.dismiss;
+    }
     const SYSTEM_ICONS = [
       { id: "sys:computer", name: () => activeTheme.computerName, icon: () => ICONS.computer, action: () => openExplorer(state.fs) },
+      { id: "sys:navigator", name: "Mini Navigator", icon: navigatorIcon, action: openNavigator },
       { id: "sys:term", name: () => SHELLS[state.shell].label, icon: () => shellIcon(), action: () => openTerminal() },
       { id: "sys:notepad", name: "Notepad", icon: () => ICONS.notepad, action: () => openNotepad("welcome") },
       { id: "sys:npp", name: "MiniEditor", icon: () => ICONS.npp, action: () => openMiniEditor() },
@@ -4388,8 +5032,8 @@ CS> build`,
         viewMode = mode;
         workspace.className = "note-workspace " + (mode === "edit" ? "edit-only" : mode === "preview" ? "preview-only" : "split");
         Object.keys(viewButtons).forEach((name) => {
-          const button = viewButtons[name];
-          if (button) button.setAttribute("aria-pressed", String(name === mode));
+          const button2 = viewButtons[name];
+          if (button2) button2.setAttribute("aria-pressed", String(name === mode));
         });
         if (mode !== "edit") updatePreview();
         s2.textContent = mode === "edit" ? "Markdown" : mode[0].toUpperCase() + mode.slice(1);
@@ -4449,13 +5093,13 @@ CS> build`,
         link: insertLink
       };
       const addTool = (label, titleText, action) => {
-        const button = el("button", null, label);
-        button.type = "button";
-        button.title = titleText;
-        button.setAttribute("aria-label", titleText);
-        button.onclick = action;
-        toolbar.appendChild(button);
-        return button;
+        const button2 = el("button", null, label);
+        button2.type = "button";
+        button2.title = titleText;
+        button2.setAttribute("aria-label", titleText);
+        button2.onclick = action;
+        toolbar.appendChild(button2);
+        return button2;
       };
       if (markdownMode) {
         addTool("H1", "Heading", formatting.heading);
@@ -4653,7 +5297,7 @@ Text is stored in this browser only.`, "About") }
       const guideNext = el("button", null, "Next \u203A");
       const guideLoad = el("button", null, "Load Example");
       const guideShell = el("button", null, "Open CS");
-      [guidePrev, guideNext, guideLoad, guideShell].forEach((button) => button.type = "button");
+      [guidePrev, guideNext, guideLoad, guideShell].forEach((button2) => button2.type = "button");
       guideFooter.append(guidePrev, guideNext, guideLoad, guideShell);
       const guideLegal = el("div", "npp-guide-legal");
       guideLegal.title = `${COTO_PRODUCT_FAMILY}
@@ -4950,7 +5594,7 @@ ${COTO_COPYRIGHT}`;
       bFind.onclick = findText;
       const bWrap = el("button", null, "Wrap");
       bWrap.onclick = () => setWrap(!doc.wrap);
-      [[bNew, "New document (Ctrl+N)"], [bOpen, "Open a text file (Ctrl+O)"], [bSave, "Save in this browser (Ctrl+S)"], [bDownload, "Download a copy"], [bFind, "Find text (Ctrl+F)"], [bWrap, "Toggle word wrap"]].forEach(([button, title]) => button.title = title);
+      [[bNew, "New document (Ctrl+N)"], [bOpen, "Open a text file (Ctrl+O)"], [bSave, "Save in this browser (Ctrl+S)"], [bDownload, "Download a copy"], [bFind, "Find text (Ctrl+F)"], [bWrap, "Toggle word wrap"]].forEach(([button2, title]) => button2.title = title);
       const language = el("select");
       const LANGUAGES = ["Plain text", "Coto", "JavaScript", "HTML", "CSS", "JSON", "Markdown", "Shell", "PowerShell"];
       LANGUAGES.forEach((name) => {
@@ -5310,8 +5954,8 @@ ${COTO_COPYRIGHT}`;
       field.value = initial;
       field.placeholder = mode === "find" ? "Search tabs, bookmarks or the Web" : "Filter " + title;
       field.setAttribute("aria-label", field.placeholder);
-      const button = el("button", null, mode === "find" ? "Search Web" : "Refresh");
-      toolbar.append(field, button);
+      const button2 = el("button", null, mode === "find" ? "Search Web" : "Refresh");
+      toolbar.append(field, button2);
       const list = el("div", "live-list in");
       const status = el("div", "status");
       status.append(el("div", null, "Double-click or press Enter to open"));
@@ -5402,6 +6046,7 @@ ${COTO_COPYRIGHT}`;
       void render();
       field.focus();
     }
+    cmd("navigator", "Open Mini Navigator", openNavigator, ["coto"]);
     cmd("tabs", "List live browser tabs and IDs", async (S) => {
       for (const t of await liveTabs()) S.text(t.id + "  W" + t.windowId + "  " + t.title);
     }, ["coto"]);
@@ -6158,6 +6803,10 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
     function launchShell(value) {
       const name = value.toLowerCase();
       const profile = ["cmd", "command", "command.com"].includes(name) ? "dos" : name === "cs" ? "coto" : name;
+      if (name === "navigator" || name === "mini navigator") {
+        openNavigator();
+        return true;
+      }
       if (!Object.hasOwn(SHELLS, profile)) return false;
       openTerminal(profile);
       return true;
@@ -6215,6 +6864,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
         }
         return d;
       };
+      list.appendChild(mkItem("Mini Navigator", navigatorIcon, openNavigator));
       list.appendChild(mkItem(activeTheme.menu.applications, ICONS.computer, null, (s) => {
         [
           ["MS-DOS Prompt", ICONS.terminal, () => openTerminal("dos")],
@@ -6277,6 +6927,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
       if (name === "file") return [
         ...newItemsMenu(state.fs),
         "-",
+        { label: "Mini Navigator", action: openNavigator },
         { label: "Open File Manager", action: () => openExplorer(state.fs) },
         { label: "Open Terminal", action: () => openTerminal() },
         "-",
@@ -6709,7 +7360,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
       focus: (w) => focusWin(w),
       appIcon: (app) => {
         if (app === "files") return ICONS.folderOpen;
-        if (app === "web") return ICONS.link;
+        if (app === "web") return navigatorIcon;
         if (app === "notes") return ICONS.notepad;
         if (app === "terminal") return shellIcon();
         if (app === "editor") return ICONS.npp;
@@ -6717,7 +7368,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
       },
       launch: (app) => {
         if (app === "files") return openExplorer(state.fs);
-        if (app === "web") return focusOmni();
+        if (app === "web") return openNavigator();
         if (app === "notes") return openNotepad("welcome");
         if (app === "terminal") {
           openTerminal();

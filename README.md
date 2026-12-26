@@ -72,6 +72,16 @@ The default Windows 95 desktop uses Classic Teal and MS-DOS Prompt. Existing set
 
 The service worker in `startup.js` keeps a short-lived opening tab ID in memory. Only that tab can start the intro. Click or press a key to skip. Audio depends on immediate playback availability. Restart MiniOS closes MiniOS windows and previews the intro silently. Today’s close box dismisses it for this desktop. Show at startup sets the preference for future tabs.
 
+## Mini Navigator
+
+Double-click **Mini Navigator** or use Start, the Apple menu, or the OS/Coto dock. The Home page lists local MiniOS folders. **Go live** loads a public HTTP(S) page in a script-disabled, sandboxed frame. Back and Forward track the addresses launched from Navigator. The extension cannot inspect clicks inside a third-party frame. Use **Open in Brave** for sites that decline embedding, require JavaScript, or need their own navigation.
+
+Choose a UTC date and time and press **Find capture** to look up the nearest capture using the [Internet Archive availability API](https://archive.org/help/wayback_api.php). The report distinguishes the requested date from the returned capture. A timeout or an empty result leaves a dated Wayback link. The browser gallery offers dated links to NCSA Mosaic, Netscape, Internet Explorer and Mozilla. The chrome is a simulation. The archive controls availability and the fidelity of each replay.
+
+- Only explicit archive actions send the selected public web address and UTC time to Wayback. No archive scans of bookmarks, history, or open tabs run in the background. Avoid entering confidential addresses. Local checks use [IANA root labels](https://data.iana.org/TLD/tlds-alpha-by-domain.txt) and exclude private names, IP literals, credentials, custom ports and archive queries. They cannot detect a public-looking domain that resolves differently on a private network.
+- Navigator stores favorites and up to 100 recent destinations separately in local browser storage. Remove individual entries on the corresponding shelf. The existing MiniOS JSON export covers the desktop data only.
+- Click Clippy for a short help tip and one wave. Reduced motion suppresses the wave. **Hide Clippy** persists until **Tips → Show Clippy**. **Play voice** reads only the built-in tip using a local English voice. Use **Stop** to interrupt it. No voice plays automatically. See the [sprite attribution](assets/navigator/NOTICE.md) and [upstream notice](assets/navigator/LICENSE.txt).
+
 ## Shell profiles
 
 Run `shell dos`, `shell powershell`, `shell bash`, `shell zsh`, or `shell coto`. These profiles work with MiniOS objects. They do not execute native commands. Use `dir` in DOS or `Get-ChildItem` in PowerShell.
@@ -80,7 +90,7 @@ Coto Shell (CS) adapts the local mdgs prompt and editor. Try `list |> filter typ
 
 The status row shows a browser-side tier hint, the object pipeline, Cmd activity, Ctx, the last command duration and session time. Unknown totals and context show `--`. Tier hints are descriptive. There is no native mdgs execution, host filesystem access, Hermes telemetry, or model inference.
 
-Run `node --test tests/*.test.cjs` for the startup worker regression tests.
+Run `node --test tests/*.test.cjs` for the startup worker and archive regression tests.
 
 ## OS/Coto
 

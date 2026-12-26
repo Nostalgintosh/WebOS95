@@ -1,3 +1,4 @@
+import { clearNavigator, mountNavigator } from "./navigator";
 import { activate, allow, granted, labels, liveTabs, reopenTab, resumeTab, watchBrowser, type Access } from "./browser";
 import { $, el, esc } from "./dom";
 import { buildCotoModule, compileCoto, COTO_SAMPLES, COTO_TARGETS } from "./coto";
@@ -195,6 +196,7 @@ applyThemeIdentity(activeTheme);
 async function wipe(){
   clearTimeout(saveTimer);
   await stateStore.clear();
+  clearNavigator();
 }
 let saveTimer=null;
 function save(){
@@ -488,7 +490,7 @@ function makeWindow(opts: any): any {
     syncTasks();
     const last = wins.filter(x=>!x.min).sort((a,b)=>Number(b.node.style.zIndex)-Number(a.node.style.zIndex))[0]; if(last) focusWin(last);
   };
-  w.minimize = () => { playSystemSound("click"); w.min = true; node.classList.add("min");
+  w.minimize = () => { w.onMinimize?.(); playSystemSound("click"); w.min = true; node.classList.add("min");
     const next=wins.filter(x=>!x.min).sort((a,b)=>Number(b.node.style.zIndex)-Number(a.node.style.zIndex))[0];
     if(next) focusWin(next); else syncTasks(); };
   /* focusWin clears the minimised flag itself, and only refreshes the taskbar
@@ -919,8 +921,19 @@ async function moveDialog(n: any){
 /* ============================================================
    9. Desktop icons
    ============================================================ */
+const navigatorIcon="assets/navigator.svg";
+function openNavigator(){
+  const existing=wins.find(w=>w.kind==="navigator");
+  if(existing){focusWin(existing);return;}
+  const w=makeWindow({title:"Mini Navigator",icon:navigatorIcon,kind:"navigator",w:842,h:554});
+  const browser=mountNavigator(w.body,()=>state.fs,ICONS.folder);
+  w.onClose=browser.close;
+  w.onMinimize=browser.dismiss;
+}
+
 const SYSTEM_ICONS = [
   { id:"sys:computer", name:()=>activeTheme.computerName, icon:()=>ICONS.computer, action:()=>openExplorer(state.fs) },
+  { id:"sys:navigator", name:"Mini Navigator", icon:navigatorIcon, action:openNavigator },
   { id:"sys:term",     name:()=>SHELLS[state.shell].label, icon:()=>shellIcon(), action:()=>openTerminal() },
   { id:"sys:notepad",  name:"Notepad",     icon:()=>ICONS.notepad, action:()=>openNotepad("welcome") },
   { id:"sys:npp",      name:"MiniEditor",  icon:()=>ICONS.npp, action:()=>openMiniEditor() },
@@ -3476,6 +3489,7 @@ function browserView(mode:"tabs"|"bookmarks"|"find",initial=""){
   void render(); field.focus();
 }
 
+cmd("navigator","Open Mini Navigator",openNavigator,["coto"]);
 cmd("tabs","List live browser tabs and IDs",async S=>{
   for(const t of await liveTabs()) S.text(t.id+"  W"+t.windowId+"  "+t.title);
 },["coto"]);
@@ -4047,6 +4061,7 @@ function openHelp(){
 function launchShell(value:string){
   const name=value.toLowerCase();
   const profile=["cmd","command","command.com"].includes(name)?"dos":name==="cs"?"coto":name;
+  if(name==="navigator" || name==="mini navigator"){openNavigator();return true;}
   if(!Object.hasOwn(SHELLS,profile)) return false;
   openTerminal(profile as MiniOSState["shell"]);
   return true;
@@ -4089,6 +4104,7 @@ function buildStart(){
     }
     return d;
   };
+  list.appendChild(mkItem("Mini Navigator",navigatorIcon,openNavigator));
   list.appendChild(mkItem(activeTheme.menu.applications, ICONS.computer, null, s => {
     ([["MS-DOS Prompt", ICONS.terminal, ()=>openTerminal("dos")],
      ['Terminal — PowerShell', ICONS.terminal, ()=>openTerminal("powershell")],
@@ -4148,6 +4164,7 @@ function cotoMenuEntries(name: CotoMenuName): CotoMenuEntry[] {
   if(name === "file") return [
     ...newItemsMenu(state.fs),
     "-",
+    { label:"Mini Navigator", action:openNavigator },
     { label:"Open File Manager", action:()=>openExplorer(state.fs) },
     { label:"Open Terminal", action:()=>openTerminal() },
     "-",
@@ -4540,7 +4557,7 @@ cotoShell = createCotoShell({
   focus: w => focusWin(w),
   appIcon: app => {
     if(app === "files") return ICONS.folderOpen;
-    if(app === "web") return ICONS.link;
+    if(app === "web") return navigatorIcon;
     if(app === "notes") return ICONS.notepad;
     if(app === "terminal") return shellIcon();
     if(app === "editor") return ICONS.npp;
@@ -4548,7 +4565,7 @@ cotoShell = createCotoShell({
   },
   launch: app => {
     if(app === "files") return openExplorer(state.fs);
-    if(app === "web") return focusOmni();
+    if(app === "web") return openNavigator();
     if(app === "notes") return openNotepad("welcome");
     if(app === "terminal"){ openTerminal(); return; }
     if(app === "editor") return openMiniEditor();

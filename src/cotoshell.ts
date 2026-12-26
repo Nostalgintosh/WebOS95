@@ -76,7 +76,7 @@ export interface CotoShell {
 
 const APPS: Array<{ id: CotoAppId; label: string; kind: string | null; title: string }> = [
   { id:"files",    label:"File Manager",  kind:"explorer", title:"Browse the system root" },
-  { id:"web",      label:"Web Browser",   kind:null,       title:"Type an address or a search" },
+  { id:"web",      label:"Mini Navigator", kind:"navigator", title:"Browse live sites or Wayback captures" },
   { id:"notes",    label:"Notes",         kind:"notepad",  title:"Open the scratch pad" },
   { id:"terminal", label:"Terminal",      kind:"terminal", title:"Open a terminal" },
   { id:"editor",   label:"Text Editor",   kind:"npp",      title:"Open MiniEditor" },
