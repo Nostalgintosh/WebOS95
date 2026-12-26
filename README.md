@@ -34,7 +34,7 @@ npm run typecheck
 npm run build:watch
 ```
 
-`npm run build` type-checks the project and bundles `src/main.ts` into `web95.js`. Reload the unpacked extension after rebuilding.
+`npm run build` type-checks the project and bundles `src/main.ts` into `web95.js` and `src/startup.js` into `startup.js`. Reload the unpacked extension after rebuilding.
 
 ## Architecture
 
@@ -44,7 +44,7 @@ npm run build:watch
 | `src/themes.ts` | Windows 95, Mac OS 9, and OS/Coto profiles, labels, icons, and presets |
 | `src/cotoshell.ts` | The OS/Coto chrome: status strip, menu bar, workspaces, and dock |
 | `src/coto.ts` | The MiniOS hosted Coto syntax/runtime subset and bundled examples |
-| `src/storage.ts` | Asynchronous extension storage and legacy migration |
+| `src/storage.ts`, `src/merge.ts`, `src/persistence.ts` | Desktop storage, legacy migration, serialized saves and conflict recovery |
 | `src/dom.ts` | Typed native-DOM helpers |
 | `src/main.ts` | Window manager, apps, terminal, settings, and boot flow |
 | `themes.css` | Shared component additions, Mac OS 9 Platinum and OS/Coto flat overrides |
@@ -90,7 +90,13 @@ Coto Shell (CS) adapts the local mdgs prompt and editor. Try `list |> filter typ
 
 The status row shows a browser-side tier hint, the object pipeline, Cmd activity, Ctx, the last command duration and session time. Unknown totals and context show `--`. Tier hints are descriptive. There is no native mdgs execution, host filesystem access, Hermes telemetry, or model inference.
 
-Run `node --test tests/*.test.cjs` for the startup worker and archive regression tests.
+## Saving and testing
+
+Each new tab loads the saved desktop. Open desktops keep their working copies until reload. The extension worker serializes writes and merges changes against each tab’s last saved copy. If two tabs edit the same document, look under **Notepad → File → Recovered copies** in the tab that saved last or a fresh tab. These copies are included in exported notes. An older tab cannot undo a reset. Copy out pending work before reloading if a storage warning appears.
+
+Use the arrow keys, Home, End, Enter and Escape in launcher and application menus. In Mini Navigator, Back shows a previously verified capture time without contacting the archive again. Choose **Preview this capture** to reconnect.
+
+Run `node --test tests/*.test.cjs` after building for worker, storage and archive regressions. With `playwright-core` available, `node tests/brave.cjs` runs an optional muted, headless smoke test in a disposable profile. Set `BRAVE_PATH` outside the standard macOS installation. The smoke test uses simulated archive responses.
 
 ## OS/Coto
 

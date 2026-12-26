@@ -112,6 +112,11 @@ export function navigatorHelp(status:HTMLElement,archived:()=>boolean){
   done.onclick=dismiss;
   appearance();
   function visibility(){if(document.hidden)dismiss();}
+  function change(event:StorageEvent){
+    if(event.key!==preference)return;
+    hidden=event.newValue==="1";dismiss();appearance();
+  }
+  window.addEventListener("storage",change);
   document.addEventListener("visibilitychange",visibility);
-  return {dismiss,close(){dismiss();document.removeEventListener("visibilitychange",visibility);}};
+  return {dismiss,close(){dismiss();window.removeEventListener("storage",change);document.removeEventListener("visibilitychange",visibility);}};
 }

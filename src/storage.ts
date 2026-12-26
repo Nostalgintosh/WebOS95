@@ -26,7 +26,7 @@ function readLegacyState(): Partial<MiniOSState> | null {
   }
 }
 
-function normalizeState(stored: Partial<MiniOSState> | null, defaults: MiniOSState): MiniOSState {
+export function normalizeState(stored: Partial<MiniOSState> | null, defaults: MiniOSState): MiniOSState {
   if (!stored) return defaults;
   const cotoAccent = stored.coto?.accent;
   return {
@@ -63,35 +63,37 @@ export interface StateStore {
 export function createStateStore(createDefaults: () => MiniOSState): StateStore {
   const storage = extensionStorage();
 
+  let generation=0;
+  let baseline:MiniOSState;
+  async function send(action:string,fields={}){
+    const response=await chrome.runtime.sendMessage({type:"desktop",action,...fields});
+    if(!response || response.error) throw Error(response?.error || "Storage unavailable");
+    return response;
+  }
+
   return {
     async load() {
-      if (storage) {
-        const result = await storage.get(STORAGE_KEY);
-        const stored = result[STORAGE_KEY] as Partial<MiniOSState> | undefined;
-        if (stored) return normalizeState(stored, createDefaults());
-
-        const legacy = readLegacyState();
-        const migrated = normalizeState(legacy, createDefaults());
-        if (legacy) {
-          await storage.set({ [STORAGE_KEY]: migrated });
-          localStorage.removeItem(LEGACY_KEY);
-        }
-        return migrated;
-      }
-
-      return normalizeState(readLegacyState(), createDefaults());
+      const defaults=createDefaults(),legacy=readLegacyState();
+      if(!storage) return normalizeState(legacy,defaults);
+      const result=await send("load",{defaults,legacy});
+      generation=result.generation;
+      baseline=structuredClone(result.state);
+      if(result.migrated) localStorage.removeItem(LEGACY_KEY);
+      return result.state;
     },
 
     async save(state) {
-      if (storage) {
-        await storage.set({ [STORAGE_KEY]: state });
-        return;
-      }
-      localStorage.setItem(LEGACY_KEY, JSON.stringify(state));
+      if(!storage){localStorage.setItem(LEGACY_KEY,JSON.stringify(state));return;}
+      const edit=structuredClone(state);
+      const {recovered}=await send("save",{generation,base:baseline,edit});
+      baseline=edit;
+      Object.assign(state.notes,recovered);
+      Object.assign(baseline.notes,recovered);
+      if(Object.keys(recovered).length) window.dispatchEvent(new Event("minios-recovered"));
     },
 
     async clear() {
-      if (storage) await storage.remove([STORAGE_KEY, SEEN_KEY]);
+      if (storage) await send("clear");
       try {
         localStorage.removeItem(LEGACY_KEY);
         localStorage.removeItem(`${LEGACY_KEY}.seen`);

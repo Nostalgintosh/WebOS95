@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "background": { "service_worker": "startup.js" },
   "name": "MiniOS Classic",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "A local MiniOS 95, MiniOS 9, and MiniOS/Coto desktop for your new tab page.",
   "chrome_url_overrides": {
     "newtab": "index.html"

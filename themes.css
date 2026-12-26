@@ -857,3 +857,13 @@ html .mini-nav .mn-clip:not(.plain){width:40px;height:30px;background:url("asset
 .mn-voice input[type=range]{width:80px}
 .mn-voice small{flex-basis:100%}
 .mn-tip>button{margin-right:6px}
+
+/* Keep menus usable when the desktop shrinks or the launcher must scroll. */
+.win{min-width:min(220px,100%);min-height:min(120px,100%)}
+#ctx{max-height:calc(100vh - 8px);max-width:calc(100vw - 8px);overflow:auto;overflow-wrap:anywhere}
+#startlist{max-height:calc(100vh - 50px);overflow:auto}
+html[data-os="oscoto"] #startlist{max-height:calc(100vh - var(--coto-top) - 14px)}
+#startmenu .submenu{position:fixed;max-width:100vw}
+.mi:focus-visible,.menubar span:focus-visible,.item:focus-visible{outline:1px dotted currentColor;outline-offset:-2px;background:var(--sel);color:white}
+.term.coto-shell .cs-status{position:sticky;top:0;bottom:0;background:#10151e;z-index:1}
+body .storage-notice{position:fixed;z-index:9850;top:8px;left:50%;transform:translateX(-50%);width:min(480px,92vw);padding:8px;background:#fffbd8;color:#111;white-space:normal}

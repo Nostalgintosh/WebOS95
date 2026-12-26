@@ -37,14 +37,23 @@ export function watchBrowser(refresh:()=>void){
   if(!AS_EXTENSION) return ()=>{};
   let timer=0;
   const schedule=()=>{clearTimeout(timer);timer=window.setTimeout(refresh,120);};
-  const events=[chrome.tabs.onCreated,chrome.tabs.onRemoved,chrome.tabs.onActivated,chrome.tabs.onUpdated,
-    chrome.tabs.onMoved,chrome.tabs.onAttached,chrome.permissions.onAdded,chrome.permissions.onRemoved,
-    chrome.bookmarks?.onCreated,chrome.bookmarks?.onChanged,chrome.bookmarks?.onMoved,chrome.bookmarks?.onRemoved].filter(Boolean);
-  events.forEach(e=>e.addListener(schedule));
+  const permissions=[chrome.permissions.onAdded,chrome.permissions.onRemoved];
+  let events=[];
+  function bind(){
+    events.forEach(e=>e.removeListener(schedule));
+    events=[chrome.tabs.onCreated,chrome.tabs.onRemoved,chrome.tabs.onActivated,chrome.tabs.onUpdated,
+      chrome.tabs.onMoved,chrome.tabs.onAttached,chrome.bookmarks?.onCreated,chrome.bookmarks?.onChanged,
+      chrome.bookmarks?.onMoved,chrome.bookmarks?.onRemoved,chrome.bookmarks?.onChildrenReordered].filter(Boolean);
+    events.forEach(e=>e.addListener(schedule));
+    schedule();
+  }
+  bind();
+  permissions.forEach(e=>e.addListener(bind));
   window.addEventListener("focus",schedule);
   return ()=>{
     clearTimeout(timer);
     window.removeEventListener("focus",schedule);
+    permissions.forEach(e=>e.removeListener(bind));
     events.forEach(e=>e.removeListener(schedule));
   };
 }

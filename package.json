@@ -1,11 +1,11 @@
 {
   "name": "minios-classic",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "description": "A local MiniOS 95, MiniOS 9, and MiniOS/Coto new-tab desktop.",
   "scripts": {
-    "build": "npm run typecheck && esbuild src/main.ts --bundle --format=iife --target=chrome110 --outfile=web95.js",
-    "build:watch": "esbuild src/main.ts --bundle --format=iife --target=chrome110 --outfile=web95.js --watch",
+    "build": "npm run typecheck && esbuild web95=src/main.ts startup=src/startup.js --bundle --format=iife --target=chrome110 --outdir=.",
+    "build:watch": "esbuild web95=src/main.ts startup=src/startup.js --bundle --format=iife --target=chrome110 --outdir=. --watch",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

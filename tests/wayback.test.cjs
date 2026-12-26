@@ -42,3 +42,13 @@ test("no result, service errors and invalid replies stay distinct",async()=>{
   await assert.rejects(request({}),/Unexpected/);
   await assert.rejects(request({archived_snapshots:{closest:{available:true,status:"200",timestamp:"20000125153750",url:"https://www.mozilla.org/"}}}),/Unexpected/);
 });
+
+test("invalid timestamp requests fail before sending an address",async()=>{
+  let sent=false;
+  const archive=api(()=>{sent=true;});
+  for(const stamp of ["","19990229000000","20000101006100","29991231235959"]){
+    assert.throws(()=>archive.waybackLink("mozilla.org",stamp));
+    await assert.rejects(archive.closestCapture("mozilla.org",stamp));
+  }
+  assert.equal(sent,false);
+});

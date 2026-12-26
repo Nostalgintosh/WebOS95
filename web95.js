@@ -1,4 +1,19 @@
 (() => {
+  // src/merge.ts
+  function validateTree(root) {
+    const ids = /* @__PURE__ */ new Set();
+    function inspect(node, level) {
+      if (level > 128 || !node || typeof node.name !== "string" || typeof node.id !== "string" || !node.id || ids.has(node.id) || Object.hasOwn(Object.prototype, node.id))
+        throw Error("Invalid or duplicate folder or bookmark. Check the backup or conflicting moves.");
+      ids.add(node.id);
+      if (node.type === "folder" && Array.isArray(node.children)) {
+        for (const child of node.children) inspect(child, level + 1);
+      } else if (node.type !== "link" || typeof node.url !== "string") throw Error("Invalid folder or bookmark.");
+    }
+    if (root?.type !== "folder") throw Error("The root must be a folder.");
+    inspect(root, 0);
+  }
+
   // src/dom.ts
   function $(selector, root = document) {
     const node = root.querySelector(selector);
@@ -167,9 +182,17 @@
     function visibility() {
       if (document.hidden) dismiss();
     }
+    function change(event) {
+      if (event.key !== preference) return;
+      hidden = event.newValue === "1";
+      dismiss();
+      appearance();
+    }
+    window.addEventListener("storage", change);
     document.addEventListener("visibilitychange", visibility);
     return { dismiss, close() {
       dismiss();
+      window.removeEventListener("storage", change);
       document.removeEventListener("visibilitychange", visibility);
     } };
   }
@@ -303,10 +326,11 @@ yun za zappos zara zero zip zm zone zuerich zw
     return stamp.replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/, "$1-$2-$3T$4:$5:$6");
   }
   function waybackLink(url, stamp) {
-    if (!/^\d{14}$/.test(stamp)) throw Error("Invalid archive date.");
+    if (!/^\d{14}$/.test(stamp) || utcStamp(isoTime(stamp)) !== stamp) throw Error("Invalid archive date.");
     return "https://web.archive.org/web/" + stamp + "/" + archiveAddress(url);
   }
   async function closestCapture(url, stamp, signal) {
+    if (utcStamp(isoTime(stamp)) !== stamp) throw Error("Invalid archive date.");
     const params = new URLSearchParams({ url: archiveAddress(url), timestamp: stamp });
     const result = await fetch("https://archive.org/wayback/available?" + params, {
       credentials: "omit",
@@ -404,20 +428,41 @@ yun za zappos zara zero zip zm zone zuerich zw
       e.preventDefault();
       visit(locationBox.value);
     };
-    locationBox.oninput = () => {
-      if (controller && !controller.signal.aborted && !pane.childElementCount) {
+    function changeAddress() {
+      const page = stack[index];
+      if ("url" in page && page.stamp) {
         cancel();
-        report.textContent = "Address changed \xB7 Choose Find capture to look up the new address.";
+        help.dismiss();
+        destination = "";
+        outside.disabled = true;
+        star.disabled = true;
+        pane.replaceChildren();
+        message("No new request sent.");
+        try {
+          const stamp = utcStamp(date.value);
+          destination = waybackLink(locationBox.value, stamp);
+          outside.disabled = false;
+          report.textContent = "Selected " + when(stamp) + " \xB7 Open in Brave goes directly to Wayback. Choose Find capture to verify.";
+        } catch (error) {
+          report.textContent = error.message;
+        }
+        return;
       }
       destination = "";
+      star.disabled = true;
       outside.disabled = !locationBox.value.trim();
-    };
+    }
+    ;
+    locationBox.oninput = changeAddress;
     const timebar = el("div", "mn-row mn-time");
     const date = el("input");
     date.type = "datetime-local";
     date.step = "1";
     date.value = "1997-01-01T00:00:00";
     date.setAttribute("aria-label", "Archive date and time UTC");
+    date.oninput = () => {
+      if ("stamp" in stack[index]) changeAddress();
+    };
     timebar.append(
       el("b", null, "Wayback \xB7 UTC"),
       date,
@@ -436,6 +481,7 @@ yun za zappos zara zero zip zm zone zuerich zw
     });
     nav.append(toolbar, address, timebar, report, pane, status);
     body.append(nav);
+    const results = /* @__PURE__ */ new WeakMap();
     let stack = [{ folder: root() }], index = 0, destination = "", revision = 0;
     let controller, timer, previewTimer;
     function cancel() {
@@ -614,10 +660,24 @@ yun za zappos zara zero zip zm zone zuerich zw
         pane.replaceChildren(box);
         message("No live page substituted.");
       };
+      function display(capture) {
+        destination = capture.href;
+        report.textContent = requested + "  \xB7  Actual capture " + when(capture.actual);
+      }
       if (!request) {
-        fallback("Select Find capture to look up this date again");
+        const previous = results.get(page);
+        if (!previous) {
+          fallback("Select Find capture to look up this date again");
+          return;
+        }
+        display(previous);
+        const panel = el("section", "mn-library");
+        panel.append(button("Preview this capture", () => preview(previous.href, id)));
+        pane.append(panel);
+        message("Saved result \xB7 Choose Preview to reconnect to Wayback.");
         return;
       }
+      results.delete(page);
       report.textContent = requested + "  \xB7  Looking up nearest capture\u2026";
       globe.classList.add("busy");
       controller = new AbortController();
@@ -630,8 +690,8 @@ yun za zappos zara zero zip zm zone zuerich zw
           fallback("No snapshot found");
           return;
         }
-        destination = capture.href;
-        report.textContent = requested + "  \xB7  Actual capture " + when(capture.actual);
+        results.set(page, capture);
+        display(capture);
         preview(destination, id);
       } catch (error) {
         const timedOut = current.signal.aborted || error.message === "Lookup timed out";
@@ -644,7 +704,14 @@ yun za zappos zara zero zip zm zone zuerich zw
       }
     }
     void render(false);
+    function changed(event) {
+      if (event.key !== storageKey) return;
+      if ("shelf" in stack[index] && !locationBox.value) void render(false);
+      else favoriteLabel();
+    }
+    window.addEventListener("storage", changed);
     return { dismiss: help.dismiss, close() {
+      window.removeEventListener("storage", changed);
       cancel();
       help.close();
     } };
@@ -828,25 +895,33 @@ yun za zappos zara zero zip zm zone zuerich zw
       clearTimeout(timer);
       timer = window.setTimeout(refresh, 120);
     };
-    const events = [
-      chrome.tabs.onCreated,
-      chrome.tabs.onRemoved,
-      chrome.tabs.onActivated,
-      chrome.tabs.onUpdated,
-      chrome.tabs.onMoved,
-      chrome.tabs.onAttached,
-      chrome.permissions.onAdded,
-      chrome.permissions.onRemoved,
-      chrome.bookmarks?.onCreated,
-      chrome.bookmarks?.onChanged,
-      chrome.bookmarks?.onMoved,
-      chrome.bookmarks?.onRemoved
-    ].filter(Boolean);
-    events.forEach((e) => e.addListener(schedule));
+    const permissions = [chrome.permissions.onAdded, chrome.permissions.onRemoved];
+    let events = [];
+    function bind() {
+      events.forEach((e) => e.removeListener(schedule));
+      events = [
+        chrome.tabs.onCreated,
+        chrome.tabs.onRemoved,
+        chrome.tabs.onActivated,
+        chrome.tabs.onUpdated,
+        chrome.tabs.onMoved,
+        chrome.tabs.onAttached,
+        chrome.bookmarks?.onCreated,
+        chrome.bookmarks?.onChanged,
+        chrome.bookmarks?.onMoved,
+        chrome.bookmarks?.onRemoved,
+        chrome.bookmarks?.onChildrenReordered
+      ].filter(Boolean);
+      events.forEach((e) => e.addListener(schedule));
+      schedule();
+    }
+    bind();
+    permissions.forEach((e) => e.addListener(bind));
     window.addEventListener("focus", schedule);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("focus", schedule);
+      permissions.forEach((e) => e.removeListener(bind));
       events.forEach((e) => e.removeListener(schedule));
     };
   }
@@ -1604,7 +1679,7 @@ functio entero main() {
     const workspaceOf = (w) => w.cotoWorkspace || 1;
     function applyWorkspace() {
       hooks.windows().forEach((w) => {
-        w.node.classList.toggle("coto-off", active && workspaceOf(w) !== workspace);
+        if (w.node.classList.toggle("coto-off", active && workspaceOf(w) !== workspace)) w.onMinimize?.();
       });
     }
     function setWorkspace(n) {
@@ -1614,8 +1689,7 @@ functio entero main() {
       hooks.hideMenus();
       applyWorkspace();
       const here = hooks.windows().filter((w) => workspaceOf(w) === workspace && !w.min);
-      const last = here[here.length - 1];
-      if (last) hooks.focus(last);
+      hooks.focus(here.sort((a, b) => +b.node.style.zIndex - +a.node.style.zIndex)[0] || null);
       sync();
     }
     function windowEntries() {
@@ -1801,7 +1875,6 @@ functio entero main() {
   }
 
   // src/storage.ts
-  var STORAGE_KEY = "minios.state.v2";
   var SEEN_KEY = "minios.onboarding.seen.v2";
   var LEGACY_KEY = "web95.state.v1";
   function extensionStorage() {
@@ -1843,31 +1916,37 @@ functio entero main() {
   }
   function createStateStore(createDefaults) {
     const storage = extensionStorage();
+    let generation = 0;
+    let baseline;
+    async function send(action, fields = {}) {
+      const response = await chrome.runtime.sendMessage({ type: "desktop", action, ...fields });
+      if (!response || response.error) throw Error(response?.error || "Storage unavailable");
+      return response;
+    }
     return {
       async load() {
-        if (storage) {
-          const result = await storage.get(STORAGE_KEY);
-          const stored = result[STORAGE_KEY];
-          if (stored) return normalizeState(stored, createDefaults());
-          const legacy = readLegacyState();
-          const migrated = normalizeState(legacy, createDefaults());
-          if (legacy) {
-            await storage.set({ [STORAGE_KEY]: migrated });
-            localStorage.removeItem(LEGACY_KEY);
-          }
-          return migrated;
-        }
-        return normalizeState(readLegacyState(), createDefaults());
+        const defaults = createDefaults(), legacy = readLegacyState();
+        if (!storage) return normalizeState(legacy, defaults);
+        const result = await send("load", { defaults, legacy });
+        generation = result.generation;
+        baseline = structuredClone(result.state);
+        if (result.migrated) localStorage.removeItem(LEGACY_KEY);
+        return result.state;
       },
       async save(state) {
-        if (storage) {
-          await storage.set({ [STORAGE_KEY]: state });
+        if (!storage) {
+          localStorage.setItem(LEGACY_KEY, JSON.stringify(state));
           return;
         }
-        localStorage.setItem(LEGACY_KEY, JSON.stringify(state));
+        const edit = structuredClone(state);
+        const { recovered } = await send("save", { generation, base: baseline, edit });
+        baseline = edit;
+        Object.assign(state.notes, recovered);
+        Object.assign(baseline.notes, recovered);
+        if (Object.keys(recovered).length) window.dispatchEvent(new Event("minios-recovered"));
       },
       async clear() {
-        if (storage) await storage.remove([STORAGE_KEY, SEEN_KEY]);
+        if (storage) await send("clear");
         try {
           localStorage.removeItem(LEGACY_KEY);
           localStorage.removeItem(`${LEGACY_KEY}.seen`);
@@ -2064,16 +2143,33 @@ functio entero main() {
     applyThemeIdentity(activeTheme);
     async function wipe() {
       clearTimeout(saveTimer);
+      saveTimer = null;
       await stateStore.clear();
       clearNavigator();
+      location.reload();
     }
     let saveTimer = null;
+    function flushSave() {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      void stateStore.save(state).catch((error) => {
+        storageNotice("Changes could not be saved. Keep this tab open and copy your edits. " + error.message);
+      });
+    }
+    function storageNotice(message) {
+      let notice = document.querySelector(".storage-notice");
+      if (!notice) {
+        notice = el("button", "storage-notice");
+        notice.setAttribute("role", "alert");
+        notice.onclick = () => notice.remove();
+        document.body.append(notice);
+      }
+      notice.textContent = message + "  \xB7  Dismiss";
+    }
+    window.addEventListener("minios-recovered", () => storageNotice("Another tab edited the same document. Open Notepad \u2192 File \u2192 Recovered copies for the previous text."));
     function save() {
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        saveTimer = null;
-        void stateStore.save(state).catch((error) => console.error("Could not save MiniOS state", error));
-      }, 120);
+      saveTimer = setTimeout(flushSave, 120);
     }
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     let soundContext = null;
@@ -2322,6 +2418,25 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
     let zTop = 100;
     const wins = [];
     const desktop = $("#desktop");
+    function fitWindow(w) {
+      const style = w.node.style;
+      const dw = desktop.clientWidth, dh = desktop.clientHeight;
+      if (!dw || !dh) return;
+      const width = w.max ? dw : Math.min(dw, parseFloat(style.width));
+      const height = w.max ? dh : Math.min(dh, parseFloat(style.height));
+      style.width = width + "px";
+      style.height = height + "px";
+      style.left = Math.max(0, Math.min(parseFloat(style.left), dw - width)) + "px";
+      style.top = Math.max(0, Math.min(parseFloat(style.top), dh - height)) + "px";
+      w.onResize?.();
+    }
+    function focusTop() {
+      const top = wins.filter((w) => !w.min && !w.node.classList.contains("coto-off")).sort((a, b) => +b.node.style.zIndex - +a.node.style.zIndex)[0];
+      if (active) active.node.classList.add("blur");
+      active = null;
+      if (top) focusWin(top);
+      else syncTasks();
+    }
     function makeWindow(opts) {
       const o = Object.assign({ title: "Window", icon: ICONS.computer, w: 640, h: 420, x: null, y: null, kind: "generic" }, opts);
       const w = { id: "w" + uid++, title: o.title, icon: o.icon, kind: o.kind, min: false, max: false, prev: null, api: {} };
@@ -2355,6 +2470,12 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
       w.body = body;
       w.titleEl = tt;
       w.iconEl = ti;
+      fitWindow(w);
+      node.addEventListener("focusin", (e) => {
+        const target = e.target;
+        if (body.contains(target)) w.lastControl = target;
+        if (active !== w) focusWin(w, false);
+      });
       w.setTitle = (t) => {
         w.title = t;
         tt.textContent = t;
@@ -2369,18 +2490,14 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
         node.remove();
         const i = wins.indexOf(w);
         if (i >= 0) wins.splice(i, 1);
-        syncTasks();
-        const last = wins.filter((x) => !x.min).sort((a, b) => Number(b.node.style.zIndex) - Number(a.node.style.zIndex))[0];
-        if (last) focusWin(last);
+        focusTop();
       };
       w.minimize = () => {
         w.onMinimize?.();
         playSystemSound("click");
         w.min = true;
         node.classList.add("min");
-        const next = wins.filter((x) => !x.min).sort((a, b) => Number(b.node.style.zIndex) - Number(a.node.style.zIndex))[0];
-        if (next) focusWin(next);
-        else syncTasks();
+        focusTop();
       };
       w.restore = () => {
         playSystemSound("open");
@@ -2393,6 +2510,7 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
           bMax.textContent = "\u25A1";
           cotoShell?.sync();
           Object.assign(node.style, w.prev);
+          fitWindow(w);
         } else {
           w.prev = { left: node.style.left, top: node.style.top, width: node.style.width, height: node.style.height };
           w.max = true;
@@ -2418,7 +2536,7 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
         if (e.target.closest("button") || performance.now() < (w.suppressTitlebarDoubleClickUntil || 0)) return;
         w.toggleMax();
       });
-      node.addEventListener("pointerdown", () => focusWin(w), true);
+      node.addEventListener("pointerdown", () => focusWin(w, false), true);
       dragify(tbar, node, w);
       resizify(grip, node, w);
       cotoShell?.adopt(w);
@@ -2426,13 +2544,33 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
       focusWin(w);
       syncTasks();
       playSystemSound("open");
-      queueMicrotask(syncMacMenu);
+      queueMicrotask(() => {
+        body.querySelectorAll(".menubar > span").forEach((item) => {
+          item.tabIndex = 0;
+          item.setAttribute("role", "button");
+          item.setAttribute("aria-haspopup", "menu");
+        });
+        syncMacMenu();
+      });
       return w;
     }
-    function focusWin(w) {
+    function focusWin(w, restore = true) {
+      if (!w) {
+        focusTop();
+        return;
+      }
+      if (w.node.classList.contains("coto-off")) {
+        w.cotoWorkspace = void 0;
+        cotoShell?.adopt(w);
+      }
+      const focusControl = () => {
+        if (!restore) return;
+        if (w.onFocus) w.onFocus();
+        else if (w.lastControl?.isConnected) w.lastControl.focus({ preventScroll: true });
+      };
       const changed = active !== w || w.min;
       if (!changed) {
-        if (w.onFocus) w.onFocus();
+        focusControl();
         return;
       }
       wins.forEach((x) => x.node.classList.add("blur"));
@@ -2442,7 +2580,7 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
       w.node.classList.remove("min");
       active = w;
       syncTasks();
-      if (w.onFocus) w.onFocus();
+      focusControl();
     }
     let active = null;
     function trackPointerDrag(event, captureNode, options) {
@@ -2527,8 +2665,8 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
         trackPointerDrag(e, handle, {
           onStart: () => node.classList.add("dragging"),
           onMove: (rawDx, rawDy) => {
-            dx = Math.min(Math.max(rawDx, -ow + 60 - ox), dw - 40 - ox);
-            dy = Math.min(Math.max(rawDy, -oy), dh - 24 - oy);
+            dx = Math.min(Math.max(rawDx, -ox), dw - ow - ox);
+            dy = Math.min(Math.max(rawDy, -oy), dh - node.offsetHeight - oy);
             node.style.transform = `translate3d(${dx}px,${dy}px,0)`;
           },
           onEnd: ({ moved, cancelled }) => {
@@ -2646,6 +2784,7 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
     }
     function dialog(opts) {
       return new Promise((resolve2) => {
+        const previous = document.activeElement;
         const wrap = $("#modalwrap"), m = $("#modal");
         m.innerHTML = "";
         const tbar = el("div", "tbar");
@@ -2702,6 +2841,7 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
           playSystemSound("click");
           wrap.classList.remove("open");
           document.removeEventListener("keydown", key, true);
+          previous?.focus({ preventScroll: true });
           if (val === null || val === false) {
             resolve2(null);
             return;
@@ -2711,11 +2851,18 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
           resolve2(Object.keys(inputs).length ? out : val);
         }
         function key(e) {
+          if (e.key === "Tab") {
+            const controls = Array.from(m.querySelectorAll("input,textarea,button"));
+            const i = controls.indexOf(document.activeElement);
+            controls[(i + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
+            e.preventDefault();
+            return;
+          }
           if (e.key === "Escape") {
             e.preventDefault();
             finish(null);
           }
-          if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") {
+          if (e.key === "Enter" && !/^(TEXTAREA|BUTTON)$/.test(e.target.tagName)) {
             e.preventDefault();
             const p = buttons.find((b) => b.primary) || buttons[0];
             finish(p.value === void 0 ? p.label : p.value);
@@ -2733,6 +2880,63 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
       buttons: [{ label: "Yes", value: true, primary: true }, { label: "No", value: null }]
     }).then((r) => !!r);
     const ctx = $("#ctx");
+    let returnTo;
+    function focusMenu(container) {
+      returnTo = document.activeElement;
+      container.setAttribute("role", "menu");
+      for (const row of container.querySelectorAll(".mi")) {
+        row.tabIndex = -1;
+        row.setAttribute("role", "menuitem");
+        if (row.classList.contains("disabled")) row.setAttribute("aria-disabled", "true");
+      }
+      container.querySelector(".mi:not(.disabled)")?.focus({ preventScroll: true });
+    }
+    function placeSubmenu(row, sub) {
+      const rect = row.getBoundingClientRect();
+      const left = rect.right + sub.offsetWidth <= innerWidth ? rect.right - 2 : Math.max(0, rect.left - sub.offsetWidth + 2);
+      sub.style.left = left + "px";
+      sub.style.top = Math.max(0, Math.min(rect.top - 2, innerHeight - sub.offsetHeight - 4)) + "px";
+    }
+    document.addEventListener("keydown", (e) => {
+      const target = e.target;
+      if (target.matches(".menubar > span") && ["Enter", " ", "ArrowDown"].includes(e.key)) {
+        e.preventDefault();
+        target.click();
+        return;
+      }
+      const row = target.closest(".mi");
+      if (!row || !row.closest("#startmenu.open,#ctx.open")) return;
+      const list = row.parentElement;
+      const rows = Array.from(list.querySelectorAll(":scope > .mi:not(.disabled)"));
+      const i = rows.indexOf(row);
+      const sub = row.querySelector(":scope > .submenu");
+      const parent = list.closest(".mi");
+      if (e.key === "Tab") {
+        hideMenus();
+        return;
+      }
+      if (!["Enter", " ", "Escape", "ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape" || e.key === "ArrowLeft") {
+        if (parent) {
+          list.classList.remove("open");
+          parent.focus();
+        } else {
+          hideMenus();
+          returnTo?.focus({ preventScroll: true });
+        }
+      } else if (["Enter", " ", "ArrowRight"].includes(e.key)) {
+        if (sub) {
+          sub.classList.add("open");
+          placeSubmenu(row, sub);
+          sub.querySelector(".mi")?.focus();
+        } else if (e.key !== "ArrowRight") row.click();
+      } else {
+        const next = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+        rows[next]?.focus();
+      }
+    }, true);
     function menu(x, y, items) {
       ctx.innerHTML = "";
       items.forEach((it) => {
@@ -2750,7 +2954,7 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
         ctx.appendChild(m);
       });
       ctx.classList.add("open");
-      ctx.style.zIndex = String(++zTop);
+      focusMenu(ctx);
       const w = ctx.offsetWidth, h = ctx.offsetHeight;
       ctx.style.left = Math.min(x, window.innerWidth - w - 4) + "px";
       ctx.style.top = Math.min(y, window.innerHeight - h - 4) + "px";
@@ -2914,7 +3118,6 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
       (state.fs.children || []).forEach((n) => entries.push({ key: n.id, name: n.name, icon: iconFor(n), node: n }));
       const auto = freeSlots(entries.filter((e) => !state.iconPos[e.key]).length);
       let ai = 0;
-      let positionsChanged = false;
       entries.forEach((e) => {
         const d = el("div", "icon");
         const macDisk = state.appearance === "macos9" && e.key === "sys:computer";
@@ -2931,10 +3134,6 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
         const initial = clampDesktopPoint(pos.x, pos.y, d.offsetWidth, d.offsetHeight);
         d.style.left = initial.x + "px";
         d.style.top = initial.y + "px";
-        if (!macDisk && state.iconPos[e.key] && (initial.x !== pos.x || initial.y !== pos.y)) {
-          state.iconPos[e.key] = initial;
-          positionsChanged = true;
-        }
         let suppressOpenUntil = 0;
         const open = () => {
           if (performance.now() < suppressOpenUntil) return;
@@ -2984,7 +3183,6 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
           else menu(ev.clientX, ev.clientY, [{ label: "Open", action: () => e.sys.action() }]);
         });
       });
-      if (positionsChanged) save();
     }
     desktop.addEventListener("contextmenu", (e) => {
       const target = e.target;
@@ -3124,7 +3322,22 @@ On the extensions page, open ${activeTheme.shortName}'s details and turn on \u20
             it.classList.add("sel");
             s2.textContent = isFolder(n) ? activeTheme.objects.folder : activeTheme.objects.link;
           };
-          it.ondblclick = () => isFolder(n) ? nav(n) : go(n.url);
+          const open = () => isFolder(n) ? nav(n) : go(n.url);
+          it.tabIndex = 0;
+          it.setAttribute("role", "button");
+          it.ondblclick = open;
+          it.onkeydown = (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              open();
+              pane.querySelector(".item")?.focus();
+            }
+            if (e.key === "F10" && e.shiftKey) {
+              e.preventDefault();
+              const r = it.getBoundingClientRect();
+              nodeMenu(n, r.left, r.bottom);
+            }
+          };
           it.oncontextmenu = (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
@@ -3679,7 +3892,7 @@ CS> build`,
           else selection.collapseToEnd();
           return;
         }
-        if (e.key === "ArrowRight" && suggestion && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && selection.isCollapsed && selection.focusNode === input.lastChild && selection.focusOffset === line.length) {
+        if (e.key === "ArrowRight" && suggestion && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && selection.isCollapsed && (selection.focusNode === input && selection.focusOffset === input.childNodes.length || selection.focusNode === input.lastChild && selection.focusOffset === input.lastChild?.textContent.length)) {
           e.preventDefault();
           setLine(suggestion);
         } else if (e.key === "Enter") {
@@ -4693,17 +4906,6 @@ CS> build`,
     cmd("reset factory-reset", "Wipe everything and start fresh", async (S) => {
       if (await ask("This erases all your folders, bookmarks and notes. Continue?", `Reset ${activeTheme.shortName}`)) {
         await wipe();
-        state = defaults();
-        todayVisible = state.showToday;
-        activeTheme = themeFor(state.appearance);
-        ICONS = activeTheme.icons;
-        WALLPAPER_PRESETS = activeTheme.wallpapers;
-        reindex();
-        save();
-        applyChrome();
-        refreshWindowIcons();
-        refreshAll();
-        S.text("Reset complete.", "ok");
       } else S.text("Cancelled.", "dim");
     });
     function runCotoPipeline(S, raw) {
@@ -4970,11 +5172,19 @@ CS> build`,
       return output.join("\n") || '<p class="empty-preview">Nothing to preview yet.</p>';
     }
     function openNotepad(key, seed, title) {
+      if (seed == null) {
+        const existing = wins.find((w2) => w2.noteKey === key);
+        if (existing) {
+          focusWin(existing);
+          return;
+        }
+      }
       const markdownMode = key !== "__export__";
       const rawName = title || (key === "welcome" ? "Untitled" : key);
       const noteName = markdownMode && !/\.[a-z0-9]+$/i.test(rawName) ? rawName + ".md" : rawName;
       const w = makeWindow({ title: noteName + " - Notepad", icon: ICONS.notepad, kind: "notepad", w: markdownMode ? 720 : 520, h: markdownMode ? 480 : 380 });
       const mb = el("div", "menubar");
+      w.noteKey = key;
       const toolbar = el("div", "note-toolbar");
       const workspace = el("div", "note-workspace edit-only");
       const ta = el("textarea", "note in");
@@ -5134,6 +5344,11 @@ CS> build`,
             { label: "Save", action: () => {
               store();
               flash("Saved.");
+            } },
+            { label: "Recovered copies\u2026", action: () => {
+              const copies = Object.keys(state.notes).filter((k) => k.startsWith("Recovered ")).reverse();
+              if (!copies.length) return say("No conflicting edits in this tab.", "Notepad");
+              menu(parseFloat(ctx.style.left), parseFloat(ctx.style.top), copies.map((k) => ({ label: k, action: () => openNotepad(k) })));
             } },
             { label: markdownMode ? "Copy Markdown" : "Select all & copy", action: copyMarkdown },
             ...markdownMode ? [{ label: "Download .md", action: downloadMarkdown }] : [],
@@ -5914,7 +6129,7 @@ ${COTO_COPYRIGHT}`;
     function browserAction(fn) {
       return () => void fn().catch((e) => say(e.message, "Browser"));
     }
-    function browserSettings() {
+    function browserSettings(w) {
       const group = el("fieldset");
       group.append(el("legend", null, "Browser integration"));
       if (!AS_EXT) {
@@ -5923,6 +6138,11 @@ ${COTO_COPYRIGHT}`;
       }
       group.append(el("div", "hint", "Optional access. Browser bookmarks stay read-only and separate from imported copies."));
       const row = el("div", "row");
+      const checks = [];
+      const syncAll = () => checks.forEach((check) => void check());
+      const events = [chrome.permissions.onAdded, chrome.permissions.onRemoved];
+      events.forEach((event) => event.addListener(syncAll));
+      w.onClose = () => events.forEach((event) => event.removeListener(syncAll));
       for (const name of Object.keys(labels)) {
         const checkbox = el("input");
         checkbox.type = "checkbox";
@@ -5932,6 +6152,7 @@ ${COTO_COPYRIGHT}`;
         const sync = async () => {
           checkbox.checked = await granted(name);
         };
+        checks.push(sync);
         void sync();
         checkbox.onchange = browserAction(async () => {
           try {
@@ -6005,6 +6226,10 @@ ${COTO_COPYRIGHT}`;
               }
             } else enable("tabs");
           }
+        } catch {
+          group("Tabs unavailable. Check permissions or refresh.");
+        }
+        try {
           if (mode !== "tabs") {
             if (await granted("bookmarks")) {
               let visit = function(nodes, path) {
@@ -6018,7 +6243,7 @@ ${COTO_COPYRIGHT}`;
             } else enable("bookmarks");
           }
         } catch {
-          group("Browser data unavailable. Check permissions or refresh.");
+          group("Bookmarks unavailable. Check permissions or refresh.");
         }
         if (mode === "find") {
           group("MiniOS bookmarks");
@@ -6029,7 +6254,9 @@ ${COTO_COPYRIGHT}`;
         if (current !== generation) return;
         const count = content.querySelectorAll(".live-item").length;
         if (!count) group("No matching items");
+        const focused = list.contains(document.activeElement) ? document.activeElement.title : "";
         list.replaceChildren(content);
+        if (focused) (Array.from(list.querySelectorAll(".live-item")).find((item) => item.title === focused) || field).focus({ preventScroll: true });
         status.firstElementChild.textContent = count + " items  \xB7  Double-click or press Enter to open";
       }
       toolbar.onsubmit = (e) => {
@@ -6039,6 +6266,7 @@ ${COTO_COPYRIGHT}`;
       };
       field.oninput = () => void render();
       const stop = watchBrowser(render);
+      if (mode === "find") w.api.refresh = render;
       w.onClose = () => {
         generation++;
         stop();
@@ -6103,7 +6331,7 @@ ${COTO_COPYRIGHT}`;
       const startRow = el("div", "row");
       startRow.append(labelIntro, restart);
       fsSystem.append(startRow);
-      box.append(fsSystem, browserSettings());
+      box.append(fsSystem, browserSettings(w));
       const fsShell = el("fieldset");
       fsShell.appendChild(el("legend", null, "Default shell"));
       const rowShell = el("div", "row");
@@ -6529,6 +6757,12 @@ ${COTO_COPYRIGHT}`;
         try {
           const data = JSON.parse(r.json);
           if (!data.fs) throw new Error("No 'fs' in that JSON.");
+          validateTree(data.fs);
+          if (data.notes && (typeof data.notes !== "object" || Array.isArray(data.notes) || Object.values(data.notes).some((text) => typeof text !== "string"))) throw Error("Invalid notes.");
+          if (data.npp && typeof data.npp.text !== "string") throw Error("Invalid editor document.");
+          if (data.coto && typeof data.coto.source !== "string") throw Error("Invalid Coto source.");
+          if (!await ask("Replace the current folders and included documents with this backup? Open MiniOS windows will close.", "Import")) return;
+          wins.slice().filter((other) => other !== w).forEach((other) => other.close());
           state.fs = data.fs;
           if (data.notes) state.notes = data.notes;
           if (data.npp) state.npp = data.npp;
@@ -6538,8 +6772,15 @@ ${COTO_COPYRIGHT}`;
             state.coto = { ...state.coto, ...data.coto, accent, captures };
           }
           reindex();
-          save();
           refreshAll();
+          clearTimeout(saveTimer);
+          saveTimer = null;
+          try {
+            await stateStore.save(state);
+          } catch (error) {
+            void say("Import could not be saved. " + error.message, "Storage");
+            return;
+          }
           say("Import complete.", "Import");
         } catch (e) {
           say("That JSON could not be read:\n" + e.message, "Import failed");
@@ -6557,16 +6798,6 @@ ${COTO_COPYRIGHT}`;
       bReset.onclick = async () => {
         if (await ask("Erase all folders, bookmarks, notes and settings?", `Reset ${activeTheme.shortName}`)) {
           await wipe();
-          state = defaults();
-          todayVisible = state.showToday;
-          activeTheme = themeFor(state.appearance);
-          ICONS = activeTheme.icons;
-          WALLPAPER_PRESETS = activeTheme.wallpapers;
-          reindex();
-          save();
-          applyChrome();
-          refreshWindowIcons();
-          refreshAll();
         }
       };
       r6.appendChild(bReset);
@@ -6854,6 +7085,8 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
           d.appendChild(el("span", "arrow", "\u25B6"));
           const s = el("div", "submenu out");
           sub(s);
+          d.setAttribute("aria-haspopup", "menu");
+          d.onmouseenter = () => placeSubmenu(d, s);
           d.appendChild(s);
         } else if (action) {
           d.onclick = () => {
@@ -6911,7 +7144,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
       const m = $("#startmenu");
       buildStart();
       m.classList.add("open");
-      m.style.zIndex = String(++zTop);
+      focusMenu($("#startlist"));
       $("#start").classList.add("pressed");
     }
     $("#start").onclick = (e) => {
@@ -7227,6 +7460,8 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
       if (shutdownMessage) shutdownMessage.textContent = activeTheme.shutdownMessage;
       cotoShell?.setActive(state.appearance === "oscoto");
       cotoShell?.refresh();
+      wins.forEach(fitWindow);
+      if (active?.node.classList.contains("coto-off")) focusTop();
       applyWallpaper();
     }
     function refreshWindowIcons() {
@@ -7251,6 +7486,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
     function refreshAll() {
       renderIcons();
       explorers.forEach((x) => x.render());
+      wins.forEach((w) => w.api.refresh?.());
     }
     function cycleShell() {
       const order = ["dos", "powershell", "bash", "zsh", "coto"];
@@ -7261,6 +7497,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
     }
     $("#shellbadge").onclick = cycleShell;
     document.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || $("#modalwrap").classList.contains("open")) return;
       const typing = document.activeElement.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
       if (e.key === "Escape") {
         hideMenus();
@@ -7273,12 +7510,10 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
       }
       if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
-        const query = $("#q");
-        query.focus();
-        query.select();
+        focusOmni();
         return;
       }
-      if (e.ctrlKey && (e.key === "e" || e.key === "E")) {
+      if (!typing && e.ctrlKey && (e.key === "e" || e.key === "E")) {
         e.preventDefault();
         openExplorer(state.fs);
         return;
@@ -7296,11 +7531,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
     window.addEventListener("resize", () => {
       clearTimeout(rz);
       rz = setTimeout(renderIcons, 150);
-      wins.forEach((w) => {
-        if (w.max) Object.assign(w.node.style, { width: desktop.clientWidth + "px", height: desktop.clientHeight + "px" });
-        w.node.style.left = Math.min(w.node.offsetLeft, Math.max(0, desktop.clientWidth - 60)) + "px";
-        w.node.style.top = Math.min(w.node.offsetTop, Math.max(0, desktop.clientHeight - 24)) + "px";
-      });
+      wins.forEach(fitWindow);
     });
     async function openingIntro() {
       if (!AS_EXT || !state.intro || document.hidden) return;
@@ -7394,11 +7625,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
       click: () => playSystemSound("click"),
       relayout: () => {
         renderIcons();
-        wins.forEach((w) => {
-          if (!w.max) return;
-          Object.assign(w.node.style, { left: "0px", top: "0px", width: desktop.clientWidth + "px", height: desktop.clientHeight + "px" });
-          if (w.onResize) w.onResize();
-        });
+        wins.forEach(fitWindow);
       },
       startedAt: BOOT,
       release: COTO_RELEASE
@@ -7409,9 +7636,7 @@ Or do it by hand: bookmark manager (Ctrl+Shift+O) \u2192 \u22EE \u2192 Export bo
     void openingIntro();
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && saveTimer !== null) {
-        clearTimeout(saveTimer);
-        saveTimer = null;
-        void stateStore.save(state);
+        flushSave();
       }
     });
   }

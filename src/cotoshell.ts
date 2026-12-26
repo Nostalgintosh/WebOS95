@@ -35,6 +35,7 @@ export interface CotoShellWindow {
   max: boolean;
   node: HTMLElement;
   cotoWorkspace?: number;
+  onMinimize?():void;
   restore(): void;
   minimize(): void;
 }
@@ -257,7 +258,7 @@ export function createCotoShell(hooks: CotoShellHooks): CotoShell {
 
   function applyWorkspace(){
     hooks.windows().forEach(w => {
-      w.node.classList.toggle("coto-off", active && workspaceOf(w) !== workspace);
+      if(w.node.classList.toggle("coto-off", active && workspaceOf(w) !== workspace)) w.onMinimize?.();
     });
   }
 
@@ -268,8 +269,7 @@ export function createCotoShell(hooks: CotoShellHooks): CotoShell {
     hooks.hideMenus();
     applyWorkspace();
     const here = hooks.windows().filter(w => workspaceOf(w) === workspace && !w.min);
-    const last = here[here.length - 1];
-    if(last) hooks.focus(last);
+    hooks.focus(here.sort((a,b)=>+b.node.style.zIndex - +a.node.style.zIndex)[0] || null);
     sync();
   }
 

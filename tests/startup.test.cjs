@@ -51,3 +51,12 @@ test("cold restore honors the active launch tab and ignores private windows", as
   w.removed(1);
   assert.equal(await w.claim(2),false);
 });
+
+test("install updates and a later tab racing the first query never start an intro",async()=>{
+  const w=worker([{id:20,windowId:1,active:true}]);
+  w.install({reason:"update"});
+  assert.equal(await w.claim(20),false);
+  w.created({id:1,type:"normal"});
+  w.tab({id:21,windowId:1,index:1});
+  assert.equal(await w.claim(21),false);
+});

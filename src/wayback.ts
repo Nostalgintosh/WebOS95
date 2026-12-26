@@ -37,10 +37,11 @@ export function isoTime(stamp:string){
   return stamp.replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/,"$1-$2-$3T$4:$5:$6");
 }
 export function waybackLink(url:string,stamp:string){
-  if(!/^\d{14}$/.test(stamp)) throw Error("Invalid archive date.");
+  if(!/^\d{14}$/.test(stamp) || utcStamp(isoTime(stamp))!==stamp) throw Error("Invalid archive date.");
   return "https://web.archive.org/web/"+stamp+"/"+archiveAddress(url);
 }
 export async function closestCapture(url:string,stamp:string,signal:AbortSignal){
+  if(utcStamp(isoTime(stamp))!==stamp) throw Error("Invalid archive date.");
   const params=new URLSearchParams({url:archiveAddress(url),timestamp:stamp});
   const result=await fetch("https://archive.org/wayback/available?"+params,{
     credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",signal

@@ -48,15 +48,27 @@ export function mountNavigator(body:HTMLElement,root:()=>FolderNode,folderIcon:s
   const live=button("Go live",()=>visit(locationBox.value));
   address.append(el("b",null,"Location"),locationBox,live,outside);
   address.onsubmit=e=>{e.preventDefault();visit(locationBox.value);};
-  locationBox.oninput=()=>{
-    if(controller && !controller.signal.aborted && !pane.childElementCount){
-      cancel();report.textContent="Address changed · Choose Find capture to look up the new address.";
+  function changeAddress(){
+    const page=stack[index];
+    if("url" in page && page.stamp){
+      cancel();help.dismiss();destination="";outside.disabled=true;star.disabled=true;
+      pane.replaceChildren();message("No new request sent.");
+      try{
+        const stamp=utcStamp(date.value);
+        destination=waybackLink(locationBox.value,stamp);
+        outside.disabled=false;
+        report.textContent="Selected "+when(stamp)+" · Open in Brave goes directly to Wayback. Choose Find capture to verify.";
+      }catch(error){report.textContent=error.message;}
+      return;
     }
-    destination="";outside.disabled=!locationBox.value.trim();
+
+    destination="";star.disabled=true;outside.disabled=!locationBox.value.trim();
   };
+  locationBox.oninput=changeAddress;
   const timebar=el("div","mn-row mn-time");
   const date=el("input"); date.type="datetime-local"; date.step="1";
   date.value="1997-01-01T00:00:00";date.setAttribute("aria-label","Archive date and time UTC");
+  date.oninput=()=>{if("stamp" in stack[index])changeAddress();};
   timebar.append(el("b",null,"Wayback · UTC"),date,button("Find capture",()=>visit(locationBox.value,date.value)),
     el("small",null,"Sends this public address and time to Internet Archive."));
   const report=el("div","mn-report"); report.setAttribute("role","status");
@@ -70,6 +82,10 @@ export function mountNavigator(body:HTMLElement,root:()=>FolderNode,folderIcon:s
   });
   nav.append(toolbar,address,timebar,report,pane,status);body.append(nav);
 
+  // Retain a verified result for Back/Forward only. Returning to an
+  // archive entry never sends another availability query or embeds a URL
+  // taken from local storage.
+  const results=new WeakMap<Visit,{actual:string;href:string}>();
   let stack:Page[]=[{folder:root()}],index=0,destination="",revision=0;
   let controller:AbortController, timer:number,previewTimer:number;
   function cancel(){
@@ -197,7 +213,20 @@ export function mountNavigator(body:HTMLElement,root:()=>FolderNode,folderIcon:s
       box.append(link);pane.replaceChildren(box);
       message("No live page substituted.");
     };
-    if(!request){fallback("Select Find capture to look up this date again");return;}
+    function display(capture:{actual:string;href:string}){
+      destination=capture.href;
+      report.textContent=requested+"  ·  Actual capture "+when(capture.actual);
+    }
+    if(!request){
+      const previous=results.get(page);
+      if(!previous){fallback("Select Find capture to look up this date again");return;}
+      display(previous);
+      const panel=el("section","mn-library");
+      panel.append(button("Preview this capture",()=>preview(previous.href,id)));
+      pane.append(panel);message("Saved result · Choose Preview to reconnect to Wayback.");
+      return;
+    }
+    results.delete(page);
     report.textContent=requested+"  ·  Looking up nearest capture…";
     globe.classList.add("busy");controller=new AbortController();
     const current=controller;
@@ -206,8 +235,7 @@ export function mountNavigator(body:HTMLElement,root:()=>FolderNode,folderIcon:s
       const capture=await closestCapture(page.url,page.stamp,current.signal);
       if(id!==revision)return;
       if(!capture){fallback("No snapshot found");return;}
-      destination=capture.href;
-      report.textContent=requested+"  ·  Actual capture "+when(capture.actual);
+      results.set(page,capture);display(capture);
       preview(destination,id);
     }catch(error){
       const timedOut=current.signal.aborted || error.message==="Lookup timed out";
@@ -217,5 +245,13 @@ export function mountNavigator(body:HTMLElement,root:()=>FolderNode,folderIcon:s
     }
   }
   void render(false);
-  return {dismiss:help.dismiss,close(){cancel();help.close();}};
+  function changed(event:StorageEvent){
+    if(event.key!==storageKey)return;
+    if("shelf" in stack[index] && !locationBox.value)void render(false);
+    else favoriteLabel();
+  }
+  window.addEventListener("storage",changed);
+  return {dismiss:help.dismiss,close(){
+    window.removeEventListener("storage",changed);cancel();help.close();
+  }};
 }
