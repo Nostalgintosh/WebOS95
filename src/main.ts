@@ -1,5 +1,8 @@
+import { activate, allow, granted, labels, liveTabs, reopenTab, resumeTab, watchBrowser, type Access } from "./browser";
 import { $, el, esc } from "./dom";
 import { buildCotoModule, compileCoto, COTO_SAMPLES, COTO_TARGETS } from "./coto";
+import { createCotoShell } from "./cotoshell";
+import type { CotoMenuEntry, CotoMenuName, CotoShell } from "./cotoshell";
 import { createStateStore } from "./storage";
 import { AS_EXTENSION, THEMES, WINDOWS_LOGO, applyThemeIdentity, themeFor } from "./themes";
 import type { Appearance, FileSystemNode, FolderNode, MiniOSState } from "./types";
@@ -8,6 +11,12 @@ async function boot(): Promise<void> {
 "use strict";
 /* Running from the packaged extension (new tab override) or as a loose file? */
 const AS_EXT = AS_EXTENSION;
+
+/* The OS/Coto shell chrome — status strip, menu bar, dock. Built at the end of
+   boot, so everything below can reach it with an optional call and the other
+   two desktop styles simply never see it. */
+let cotoShell: CotoShell | null = null;
+const COTO_RELEASE = { version:"2.2.0", build:"2200A" };
 
 /* The Windows flag artwork, used for the Start button and as the default wallpaper.
    A relative path, so it resolves the same on chrome-extension:// and file://. */
@@ -128,11 +137,14 @@ const TIME_ZONES = [
 ] as const;
 
 const SHELLS = {
-  powershell:{ label:"PowerShell", short:"PS", cls:"ps", icon:ICONS.terminal },
-  bash:{ label:"Bash", short:"sh", cls:"bash", icon:ICONS.bash },
-  zsh:{ label:"Zsh", short:"zsh", cls:"zsh", icon:ICONS.zsh },
-  coto:{ label:"Coto Shell (CS)", short:"CS", cls:"coto-shell", icon:ICONS.cotosh }
-};
+  dos:{ label:"MS-DOS Prompt", short:"DOS", cls:"dos", glyph:"terminal" },
+  powershell:{ label:"PowerShell", short:"PS", cls:"ps", glyph:"terminal" },
+  bash:{ label:"Bash", short:"sh", cls:"bash", glyph:"bash" },
+  zsh:{ label:"Zsh", short:"zsh", cls:"zsh", glyph:"zsh" },
+  coto:{ label:"Coto Shell (CS)", short:"CS", cls:"coto-shell", glyph:"cotosh" }
+} as const;
+/* Looked up rather than captured, so a shell keeps the icon of the desktop style in use. */
+const shellIcon = (shell: MiniOSState["shell"] = state.shell): string => ICONS[SHELLS[shell].glyph];
 
 /* ============================================================
    3. State + persistence
@@ -140,11 +152,11 @@ const SHELLS = {
 const defaults = (): MiniOSState => ({
   version: 2,
   appearance: "win95",
-  shell: "powershell",
+  shell: "dos",
   engine: "duckduckgo",
   linkTarget: "same",          // "same" | "new"
   desktopColor: "#008080",
-  wallpaper: LOGO,             // filename beside index.html, a URL, or "" for none
+  wallpaper: "",             // filename beside index.html, a URL, or "" for none
   wallpaperMode: "fit",        // fit | center | tile | stretch
   wallpaperSize: 45,           // fit mode: height as a % of the desktop
   wallpaperFade: 100,          // 0-100, how strongly it shows over the desktop colour
@@ -154,7 +166,8 @@ const defaults = (): MiniOSState => ({
   timeFormat: "12",
   showOmni: true,
   showToday: true,
-  crtEffect: true,
+  intro:true,
+  crtEffect: false,
   soundEnabled: true,
   soundVolume: 45,
   npp: { name:"Welcome.txt", language:"Plain text", wrap:false, fontSize:12, text:"Welcome to MiniEditor!\n\nYour work is saved automatically in this browser.\nOpen or drop a text file to edit it, and use Download to keep a copy.\n\nShortcuts: Ctrl+S save · Ctrl+F find · Ctrl+H replace · Ctrl+G go to line\n" },
@@ -173,6 +186,7 @@ const defaults = (): MiniOSState => ({
 
 const stateStore = createStateStore(defaults);
 let state = await stateStore.load();
+let todayVisible=state.showToday;
 let activeTheme = themeFor(state.appearance);
 ICONS = activeTheme.icons;
 WALLPAPER_PRESETS = activeTheme.wallpapers;
@@ -186,6 +200,7 @@ let saveTimer=null;
 function save(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(()=>{
+    saveTimer=null;
     void stateStore.save(state).catch(error => console.error("Could not save MiniOS state", error));
   },120);
 }
@@ -195,7 +210,7 @@ type SystemSound="startup"|"open"|"close"|"click"|"notify"|"error"|"shutdown";
 const AudioContextClass=window.AudioContext || (window as typeof window & { webkitAudioContext?:typeof AudioContext }).webkitAudioContext;
 let soundContext:AudioContext|null=null;
 let soundsUnlocked=false;
-let startupSoundPlayed=false;
+
 let suppressSoundsUntil=0;
 
 function ensureSoundContext():AudioContext|null {
@@ -272,7 +287,7 @@ function unlockSystemSounds(){
     soundsUnlocked=true;
     document.removeEventListener("pointerdown",unlockSystemSounds,true);
     document.removeEventListener("keydown",unlockSystemSounds,true);
-    if(!startupSoundPlayed){ startupSoundPlayed=true; renderSystemSound(context,"startup"); }
+
   };
   if(context.state === "suspended") void context.resume().then(ready).catch(()=>{});
   else ready();
@@ -283,7 +298,7 @@ document.addEventListener("keydown",unlockSystemSounds,true);
 function setAppearance(appearance: Appearance): void {
   if(state.appearance === appearance) return;
   const previousTheme = activeTheme;
-  const usedThemeWallpaper = previousTheme.wallpapers.some(preset => preset.src === state.wallpaper);
+  const usedThemeWallpaper = (!state.wallpaper && state.desktopColor==="#008080") || previousTheme.wallpapers.some(preset => preset.src === state.wallpaper);
   state.appearance = appearance;
   activeTheme = themeFor(appearance);
   ICONS = activeTheme.icons;
@@ -291,7 +306,7 @@ function setAppearance(appearance: Appearance): void {
 
   if(usedThemeWallpaper && activeTheme.wallpapers[0]){
     const preset = activeTheme.wallpapers[0];
-    state.wallpaper = preset.src;
+    state.wallpaper = appearance==="win95" ? "" : preset.src;
     state.wallpaperMode = preset.mode;
     state.wallpaperSize = preset.size;
     state.desktopColor = preset.color;
@@ -328,6 +343,9 @@ function pathString(node, style){
   }
   if(style === "win"){
     return p.length === 1 ? "C:\\" : "C:\\" + p.slice(1).map(n=>n.name).join("\\");
+  }
+  if(style === "coto"){                    // OS/Coto: one root, no drive letters
+    return "/" + p.slice(1).map(n=>n.name).join("/");
   }
   return p.length === 1 ? "~" : "~/" + p.slice(1).map(n=>n.name).join("/");
 }
@@ -468,18 +486,25 @@ function makeWindow(opts: any): any {
     node.remove();
     const i = wins.indexOf(w); if(i>=0) wins.splice(i,1);
     syncTasks();
-    const last = wins.filter(x=>!x.min).pop(); if(last) focusWin(last);
+    const last = wins.filter(x=>!x.min).sort((a,b)=>Number(b.node.style.zIndex)-Number(a.node.style.zIndex))[0]; if(last) focusWin(last);
   };
-  w.minimize = () => { playSystemSound("click"); w.min = true; node.classList.add("min"); syncTasks(); };
-  w.restore = () => { playSystemSound("open"); w.min = false; node.classList.remove("min"); focusWin(w); };
+  w.minimize = () => { playSystemSound("click"); w.min = true; node.classList.add("min");
+    const next=wins.filter(x=>!x.min).sort((a,b)=>Number(b.node.style.zIndex)-Number(a.node.style.zIndex))[0];
+    if(next) focusWin(next); else syncTasks(); };
+  /* focusWin clears the minimised flag itself, and only refreshes the taskbar
+     and the dock when it sees the window was down — so let it do both. */
+  w.restore = () => { playSystemSound("open"); focusWin(w); };
   w.toggleMax = () => {
     playSystemSound("click");
     if(w.max){
-      Object.assign(node.style, w.prev); w.max = false; bMax.textContent = "□";
+      w.max = false; bMax.textContent = "□";
+      cotoShell?.sync();                       // the OS/Coto chrome unfolds first
+      Object.assign(node.style, w.prev);
     } else {
       w.prev = { left:node.style.left, top:node.style.top, width:node.style.width, height:node.style.height };
-      Object.assign(node.style, { left:"0px", top:"0px", width:desktop.clientWidth+"px", height:desktop.clientHeight+"px" });
       w.max = true; bMax.textContent = "❐";
+      cotoShell?.sync();                       // …and folds away before we measure
+      Object.assign(node.style, { left:"0px", top:"0px", width:desktop.clientWidth+"px", height:desktop.clientHeight+"px" });
     }
     if(w.onResize) w.onResize();
   };
@@ -496,7 +521,9 @@ function makeWindow(opts: any): any {
   dragify(tbar, node, w);
   resizify(grip, node, w);
 
+  cotoShell?.adopt(w);
   wins.push(w); focusWin(w); syncTasks(); playSystemSound("open");
+  queueMicrotask(syncMacMenu);
   return w;
 }
 
@@ -650,7 +677,53 @@ function resizify(grip: HTMLElement, node: HTMLElement, w: any){
   });
 }
 
+function syncMacMenu(){
+  const box=$("#mac-menu"), switcher=$("#mac-switch");
+  box.replaceChildren();
+  if(state.appearance!=="macos9") return;
+  const app=active && wins.includes(active) && !active.min ? active : null;
+  const appName={explorer:"Finder",notepad:"Notepad",npp:"MiniEditor",settings:"Control Panels",help:"Help",browser:"Finder"};
+  switcher.textContent=(appName[app?.kind] || app?.title.split(" — ")[0] || "Finder")+" ▾";
+  switcher.onclick=()=>{
+    const rect=switcher.getBoundingClientRect();
+    menu(rect.left,rect.bottom,[
+      {label:"Finder",action:()=>openExplorer(state.fs)},
+      ...wins.map(w=>({label:(app===w?"✓ ":"")+w.title,action:()=>w.restore()}))
+    ]);
+  };
+  const local=Array.from(app?.body.querySelectorAll(".menubar > span")||[]) as HTMLElement[];
+  const folder=explorers.find(x=>x.win===app)?.folder || state.fs;
+  const fallback={
+    File:[...(!app?newItemsMenu(folder):[]),{label:"Open Macintosh HD",action:()=>openExplorer(state.fs)},
+      {label:"Find…",action:()=>browserView("find")},...(app?[{label:"Close",action:app.close}]:[])],
+    Edit:app?.kind==="terminal"?[{label:"Clear",action:()=>app.body.querySelector(".transcript").replaceChildren()}]:
+      [{label:"Select All",action:()=>document.querySelectorAll(app?".win:not(.blur) .item":"#icons .icon").forEach(n=>n.classList.add("sel"))}],
+    View:[{label:"MiniOS Today",action:showToday},{label:"Windows & Tabs",action:()=>browserView("tabs")},
+      {label:"Browser Bookmarks",action:()=>browserView("bookmarks")},...(app?[{label:"Zoom Window",action:app.toggleMax}]:[])],
+    Special:[{label:"Hide Window",disabled:!app,action:app?.minimize},{label:"Restart MiniOS…",action:restartMiniOS},
+      {label:"Shut Down…",action:()=>$("#shutdown").classList.add("open")}],
+    Help:[{label:"MiniOS Help",action:openHelp}]
+  };
+  const editable=!app || ["terminal","explorer","notepad","npp"].includes(app.kind);
+  const names=["File",...(editable?["Edit"]:[]),"View",...local.map(s=>s.textContent).filter(n=>!(n in fallback)),"Special","Help"];
+  for(const name of names){
+    const source=local.find(s=>s.textContent===name);
+    const b=el("button",null,name);
+    b.onmousedown=e=>e.preventDefault();
+    b.onclick=()=>{
+      const r=b.getBoundingClientRect();
+      if(source){
+        source.click();
+        ctx.style.left=Math.min(r.left,innerWidth-ctx.offsetWidth-4)+"px";
+        ctx.style.top=r.bottom+"px";
+      }else menu(r.left,r.bottom,fallback[name]);
+    };
+    box.append(b);
+  }
+}
+
 function syncTasks(){
+  syncMacMenu();
   const box = $("#tasks"); box.innerHTML = "";
   wins.forEach(w => {
     const b = el("button","task out");
@@ -660,6 +733,7 @@ function syncTasks(){
     b.onclick = () => { (active === w && !w.min) ? w.minimize() : w.restore(); };
     box.appendChild(b);
   });
+  cotoShell?.sync();
 }
 
 /* ============================================================
@@ -816,7 +890,7 @@ function newItemsMenu(folder: FolderNode){
 async function propsDialog(n: any){
   if(isFolder(n)){
     const count = (n.children||[]).length;
-    await say(n.name + "\n\nType: Folder\nLocation: " + pathString(n,"win") + "\nContains: " + count + " item(s)", n.name + " Properties");
+    await say(n.name + "\n\nType: " + activeTheme.objects.folder + "\nLocation: " + pathString(n,activeTheme.pathStyle) + "\nContains: " + count + " item(s)", n.name + " Properties");
   } else {
     const r = await dialog({ title:n.name + " Properties", fields:[
       {key:"name",label:"Name:",value:n.name},
@@ -832,10 +906,10 @@ async function moveDialog(n: any){
   const folders = [];
   (function walk(f){ folders.push(f); (f.children||[]).filter(isFolder).forEach(walk); })(state.fs);
   const opts = folders.filter(f => f !== n && !pathOf(f).some(p => p.id === n.id));
-  const list = opts.map(f => pathString(f,"win")).join("\n");
+  const list = opts.map(f => pathString(f,activeTheme.pathStyle)).join("\n");
   const r = await dialog({ title:"Move '" + n.name + "'",
     message:"Type the destination path:\n\nAvailable:\n" + list,
-    fields:[{key:"dest",label:"Destination:",value:"C:\\"}] });
+    fields:[{key:"dest",label:"Destination:",value:pathString(state.fs,activeTheme.pathStyle)}] });
   if(!r) return;
   const dest = resolve(r.dest, state.fs);
   if(!dest || !isFolder(dest)){ say("Cannot find folder: " + r.dest, "Move"); return; }
@@ -847,7 +921,7 @@ async function moveDialog(n: any){
    ============================================================ */
 const SYSTEM_ICONS = [
   { id:"sys:computer", name:()=>activeTheme.computerName, icon:()=>ICONS.computer, action:()=>openExplorer(state.fs) },
-  { id:"sys:term",     name:()=>SHELLS[state.shell].label, icon:()=>SHELLS[state.shell].icon, action:()=>openTerminal() },
+  { id:"sys:term",     name:()=>SHELLS[state.shell].label, icon:()=>shellIcon(), action:()=>openTerminal() },
   { id:"sys:notepad",  name:"Notepad",     icon:()=>ICONS.notepad, action:()=>openNotepad("welcome") },
   { id:"sys:npp",      name:"MiniEditor",  icon:()=>ICONS.npp, action:()=>openMiniEditor() },
   { id:"sys:settings", name:()=>activeTheme.menu.settings, icon:()=>ICONS.settings, action:()=>openSettings() },
@@ -888,7 +962,7 @@ function clampDesktopPoint(x: number, y: number, width: number, height: number){
 function renderIcons(){
   const box = $("#icons"); box.innerHTML = "";
   const entries = [];
-  SYSTEM_ICONS.forEach(s => entries.push({ key:s.id, name:(typeof s.name==="function"?s.name():s.name), icon:(typeof s.icon==="function"?s.icon():s.icon), sys:s }));
+  SYSTEM_ICONS.filter(s=>state.appearance!=="macos9" || s.id!=="sys:term").forEach(s => entries.push({ key:s.id, name:(typeof s.name==="function"?s.name():s.name), icon:(typeof s.icon==="function"?s.icon():s.icon), sys:s }));
   (state.fs.children||[]).forEach(n => entries.push({ key:n.id, name:n.name, icon:iconFor(n), node:n }));
 
   const auto = freeSlots(entries.filter(e => !state.iconPos[e.key]).length);
@@ -896,7 +970,9 @@ function renderIcons(){
   let positionsChanged = false;
   entries.forEach(e => {
     const d = el("div","icon");
-    const pos = state.iconPos[e.key] || auto[ai++];
+    const macDisk=state.appearance==="macos9" && e.key==="sys:computer";
+    const positionKey=macDisk ? "mac:computer" : e.key;
+    const pos = state.iconPos[positionKey] || (macDisk ? {x:desktop.clientWidth-94,y:10} : auto[ai++]);
     const img = el("img","glyph"); img.src = e.icon; img.alt = "";
     d.append(img, el("div","label", e.name));
     d.tabIndex = 0;
@@ -906,7 +982,7 @@ function renderIcons(){
 
     const initial = clampDesktopPoint(pos.x, pos.y, d.offsetWidth, d.offsetHeight);
     d.style.left = initial.x + "px"; d.style.top = initial.y + "px";
-    if(state.iconPos[e.key] && (initial.x !== pos.x || initial.y !== pos.y)){
+    if(!macDisk && state.iconPos[e.key] && (initial.x !== pos.x || initial.y !== pos.y)){
       state.iconPos[e.key] = initial;
       positionsChanged = true;
     }
@@ -943,7 +1019,7 @@ function renderIcons(){
           if(moved && !cancelled){
             const finalPos = { x:ox + dx, y:oy + dy };
             d.style.left = finalPos.x + "px"; d.style.top = finalPos.y + "px";
-            state.iconPos[e.key] = finalPos;
+            state.iconPos[positionKey] = finalPos;
             save();
           }
         }
@@ -967,7 +1043,7 @@ desktop.addEventListener("contextmenu", e => {
     { label:"Line up icons", action:()=>{ state.iconPos = {}; save(); renderIcons(); } },
     { label:"Open Terminal", action:()=>openTerminal() },
     { label:state.showOmni ? "Hide search bar" : "Show search bar", action:()=>{ state.showOmni = !state.showOmni; save(); applyChrome(); } },
-    { label:state.showToday ? "Hide MiniOS Today" : "Show MiniOS Today", action:()=>{ state.showToday = !state.showToday; save(); applyChrome(); } },
+    { label:todayVisible ? "Hide MiniOS Today" : "Show MiniOS Today", action:()=>{ todayVisible=!todayVisible; applyChrome(); } },
     { label:state.crtEffect !== false ? "Turn CRT effect off" : "Turn CRT effect on", action:()=>{ state.crtEffect = state.crtEffect === false; save(); applyChrome(); } },
     "-",
     { label:"Properties…", action:()=>openSettings() }
@@ -1029,7 +1105,13 @@ function openExplorer(folder: FolderNode){
   const s2 = el("div"); s2.style.flex = "0 0 130px";
   status.append(s1, s2);
 
-  w.body.append(mb, tb, pane, status);
+  const sources=el("div","toolbar sources");
+  for(const mode of ["tabs","bookmarks","find"] as const){
+    const b=el("button",null,mode==="find"?"Find…":labels[mode]);
+    b.onclick=()=>browserView(mode);
+    sources.append(b);
+  }
+  w.body.append(mb, tb, sources, pane, status);
 
   function nav(f: FolderNode, push=true){
     st.folder = f;
@@ -1040,7 +1122,8 @@ function openExplorer(folder: FolderNode){
   function render(){
     if(!byId[st.folder.id]) st.folder = state.fs;   // folder was deleted
     const f = st.folder;
-    addrText.textContent = pathString(f, state.appearance === "macos9" ? "mac" : "win");
+    if(w.title!==winTitle(f)) w.setTitle(winTitle(f));
+    addrText.textContent = pathString(f, activeTheme.pathStyle);
     pane.innerHTML = "";
     const kids = (f.children||[]).slice().sort((a,b)=> (Number(isFolder(b))-Number(isFolder(a))) || a.name.localeCompare(b.name));
     if(!kids.length) pane.appendChild(el("div","empty","This folder is empty. Right-click to add a shortcut."));
@@ -1048,8 +1131,8 @@ function openExplorer(folder: FolderNode){
       const it = el("div","item"); it.draggable = true;
       const img = el("img","glyph"); img.src = iconFor(n); img.alt="";
       it.append(img, el("div","label", n.name));
-      it.title = isFolder(n) ? pathString(n,"win") : n.url;
-      it.onpointerdown = () => { pane.querySelectorAll(".item.sel").forEach(x=>x.classList.remove("sel")); it.classList.add("sel"); s2.textContent = isFolder(n) ? "Folder" : "Internet Shortcut"; };
+      it.title = isFolder(n) ? pathString(n,activeTheme.pathStyle) : n.url;
+      it.onpointerdown = () => { pane.querySelectorAll(".item.sel").forEach(x=>x.classList.remove("sel")); it.classList.add("sel"); s2.textContent = isFolder(n) ? activeTheme.objects.folder : activeTheme.objects.link; };
       it.ondblclick = () => isFolder(n) ? nav(n) : go(n.url);
       it.oncontextmenu = ev => { ev.preventDefault(); ev.stopPropagation(); nodeMenu(n, ev.clientX, ev.clientY); };
       it.ondragstart = ev => { ev.dataTransfer.setData("text/web95-id", n.id); ev.dataTransfer.effectAllowed = "move"; };
@@ -1103,7 +1186,7 @@ const COTO_PRODUCT_FAMILY="Coto Language · Coto Compiler · Coto Shell · OS/Co
 
 type CotoGuideTopic = {
   id:string;
-  category:"Start here"|"Syntax"|"Types"|"Functions"|"Formulas"|"Tools";
+  category:"Start here"|"Syntax"|"Types"|"Functions"|"Formulas"|"Tools"|"Roadmap";
   title:string;
   summary:string;
   points:string[];
@@ -1118,19 +1201,20 @@ const COTO_GUIDE_TOPICS:CotoGuideTopic[] = [
     id:"overview",
     category:"Start here",
     title:"Coto quick start",
-    summary:"A complete Coto program has a name, a procedure division, and a typed main function. Start here if you have never written Coto before.",
+    summary:"Coto now makes the corporate data contract visible before the creative execution layer: a Markdown data card can hand qualified fields to a typed main function.",
     points:[
-      "Statements inside main end with a semicolon.",
-      "Choose Coto as the language, then use Coto Check before Run in CS.",
+      "Begin with # headings and typed - fields, then place --- alone on a line to enter execution mode.",
+      "Read structured values by their full path, such as MiniOS_Session.system.",
+      "Executable statements end with a semicolon; headings and data fields end at the newline.",
       "FIRE and HOLD are Coto's readable boolean values.",
-      "This library documents the safe Coto subset available in MiniOS."
+      "This library labels the MiniOS hosted subset separately from backend-only and roadmap syntax."
     ],
-    code:`IDENTIFICATION DIVISION.
-PROGRAM-ID. HELLO-COTO.
-
-PROCEDURE DIVISION.
+    code:`# Struct: MiniOS_Session
+- string system = "MiniOS/Coto"
+- bool ready = FIRE
+---
 func int main() {
-  display("Hola from Coto!\\n");
+  display("Hola from " .. MiniOS_Session.system .. "\\n");
   return 0;
 }`,
     commands:["coto sample hello","check","run"],
@@ -1141,22 +1225,25 @@ func int main() {
     id:"structure",
     category:"Syntax",
     title:"Program structure",
-    summary:"A Coto program names itself, enters its procedure division, and starts execution in a typed main function.",
+    summary:"Coto accepts either a Markdown-first data card or traditional COBOL division scaffolding before executable statements.",
     points:[
-      "PROGRAM-ID gives the source a readable identity.",
-      "PROCEDURE DIVISION marks executable code.",
-      "func int main() returns an integer status code; zero means success."
+      "Markdown mode is selected only when # is the first non-whitespace source character.",
+      "Heading depth creates a record hierarchy; typed bullets become qualified global fields.",
+      "A line containing only --- permanently hands the file to normal Coto execution.",
+      "Traditional IDENTIFICATION, DATA, and PROCEDURE divisions remain valid scaffolding."
     ],
-    code:`IDENTIFICATION DIVISION.
-PROGRAM-ID. HELLO-COTO.
-
-PROCEDURE DIVISION.
+    code:`# Struct: Order_Ticket
+## Customer_Info
+- texto name = "Ada"
+- entero table_number = 7
+---
 func int main() {
+  display(Order_Ticket.Customer_Info.name .. "\\n");
   return 0;
 }`,
-    commands:["coto sample hello","check","run"],
-    keywords:["identification division","program-id","procedure division","main","entry point","braces","semicolon"],
-    sample:"hello"
+    commands:["coto sample data","check","run"],
+    keywords:["markdown","struct","heading","field","data card","qualified","identification division","procedure division","main"],
+    sample:"data"
   },
   {
     id:"comments",
@@ -1165,10 +1252,12 @@ func int main() {
     summary:"Use two slashes for a single-line note or slash-star for a block comment. Comments are ignored when Coto checks and runs the program.",
     points:[
       "A // comment continues to the end of its line.",
+      "Lua-style -- also starts a line comment when it begins a line or follows whitespace or a semicolon.",
       "A /* block comment */ can span several lines.",
       "Comments are useful for intent, assumptions, and short explanations."
     ],
     code:`// Explain one line.
+-- This spelling is valid too.
 /* Explain a larger section
    across several lines. */`,
     commands:["check"],
@@ -1178,14 +1267,15 @@ func int main() {
     id:"variables",
     category:"Types",
     title:"Variables and types",
-    summary:"Declare a value with an explicit type and a descriptive name. The hosted library supports int, string, and bool.",
+    summary:"Declare values with int/entero, string/texto, or bool. Markdown fields use the same types and gain a qualified heading path.",
     points:[
-      "int stores checked whole numbers; string stores text; bool stores FIRE or HOLD.",
+      "int or entero stores checked whole numbers; string or texto stores text; bool stores FIRE or HOLD.",
       "Without an initializer, values start as 0, an empty string, or HOLD.",
-      "Names begin with a letter or underscore and can then include numbers."
+      "Names begin with a letter or underscore and can then include numbers.",
+      "float exists only in the constrained macOS ARM64 backend and is rejected by the MiniOS executor."
     ],
-    code:`int ideas = 3;
-string system = "MiniOS";
+    code:`entero ideas = 3;
+texto system = "MiniOS/Coto";
 bool ready = FIRE;
 int score;`,
     commands:["check","run"],
@@ -1204,9 +1294,9 @@ int score;`,
     code:`bool ready = FIRE;
 bool paused = HOLD;
 bool can_run = ready && !paused;`,
-    commands:["coto sample kitchen","check","run"],
+    commands:["coto sample data","check","run"],
     keywords:["boolean","true","false","fire","hold","yes","no"],
-    sample:"kitchen"
+    sample:"data"
   },
   {
     id:"assignment",
@@ -1229,48 +1319,95 @@ ready = FIRE;`,
   {
     id:"display",
     category:"Functions",
-    title:"display(value)",
-    summary:"display(...) writes a value to Coto Shell output. Join several values with the double-dot operator.",
+    title:"display / imprimir",
+    summary:"display(...), DISPLAY(...), and imprimir(...) write a value to Coto Shell output. Join several values with the double-dot operator.",
     points:[
-      "display accepts a string, int, bool, or a formula that produces one.",
+      "The bilingual aliases IMPRIMIR and imprimir use the same output path.",
+      "Output accepts a string, int, bool, or a formula that produces one.",
       "Use \\n inside a string to move output to the next line.",
       "FIRE and HOLD keep their Coto spelling when displayed."
     ],
-    code:'display("Ideas: " .. ideas .. "\\n");\ndisplay("Ready: " .. ready .. "\\n");',
+    code:'IMPRIMIR("Ideas: " .. ideas .. "\\n");\ndisplay("Ready: " .. ready .. "\\n");',
     commands:["check","run","coto source"],
-    keywords:["print","write","output","console","newline","concat","function"],
-    sample:"hello"
+    keywords:["print","write","output","console","newline","concat","function","imprimir","spanish"],
+    sample:"spanglish"
+  },
+  {
+    id:"data-cards",
+    category:"Syntax",
+    title:"Markdown data cards",
+    summary:"A data card turns heading hierarchy into static compiler records and typed leaf bindings before execution begins.",
+    points:[
+      "The first heading must use one #; child depth may increase only one level at a time.",
+      "Fields use - type name with an optional initializer and are newline-terminated.",
+      "Use the joined path to read, assign, increment, or decrement a field.",
+      "These are static global records, not general struct instances, pointers, or dynamic objects."
+    ],
+    code:`# Struct: Order_Ticket
+## Order_Details
+- int item_id = 41
+- bool ready = FIRE
+---
+Order_Ticket.Order_Details.item_id++;`,
+    commands:["coto sample data","check","run"],
+    keywords:["markdown","frontmatter","struct","record","heading","field","qualified","global scope"],
+    sample:"data"
+  },
+  {
+    id:"spanglish",
+    category:"Syntax",
+    title:"Spanglish-Latin aliases",
+    summary:"Spanglish-Latin is a bilingual lexical layer over the same Coto tokens, AST, runtime, and native subsets—not a second language or translation service.",
+    points:[
+      "Use entero, texto, vacuo, functio, dum, si, retornar, imprimir, identificacion, datum, and procedimiento.",
+      "The documented aliases are lowercase or ALL UPPERCASE and remain ASCII in v0.",
+      "FUNCTIO main() -> VACUO uses the new postfix return form; func int main() remains valid.",
+      "The reference compiler supports DUM/SI control flow; MiniOS currently executes the declaration, output, formula, assignment, and return subset."
+    ],
+    code:`IDENTIFICACION DIVISION.
+DATUM DIVISION.
+PROCEDIMIENTO DIVISION.
+FUNCTIO main() -> VACUO {
+  TEXTO status = "Proceso Completo";
+  IMPRIMIR(status .. "\\n");
+  RETORNAR;
+}`,
+    commands:["coto sample spanglish","check","run"],
+    keywords:["spanish","latin","bilingual","entero","texto","vacuo","functio","dum","si","retornar","imprimir"],
+    sample:"spanglish"
   },
   {
     id:"makefirst",
-    category:"Functions",
-    title:"makefirst(event)",
-    summary:"makefirst(...) emits a priority event and records the priority.dispatch capability in a VM/Coto preview build.",
+    category:"Roadmap",
+    title:"makefirst is reserved",
+    summary:"makefirst is an OS/Coto FCFS priority concept, not executable Coto v0 source syntax.",
     points:[
-      "The event can be any expression that display can turn into text.",
-      "Run shows the priority event; build records the required capability.",
-      "The MiniOS manifest is a learning preview, not a native VM/Coto module."
+      "The reference lexer, AST, and parser do not implement a makefirst statement.",
+      "The x86_64 payload exports a reserved assembly stub, but that is not a source keyword, interrupt binding, or handler.",
+      "MiniOS Check rejects makefirst instead of building a misleading priority capability."
     ],
-    code:'makefirst("priority.dispatch demo");',
-    commands:["coto sample vm","run","build"],
-    keywords:["priority","event","dispatch","queue","function","vm"],
-    sample:"vm"
+    code:'// ROADMAP ONLY: makefirst is intentionally unavailable.',
+    commands:["coto status","coto targets"],
+    keywords:["priority","event","dispatch","queue","interrupt","roadmap","vm"]
   },
   {
     id:"return",
     category:"Functions",
     title:"return status",
-    summary:"return ends main and sends an integer status code back to Coto Shell. A zero status means success.",
+    summary:"return/retornar ends a function. Integer main returns a status code; void/vacuo main may fall through or use a bare return.",
     points:[
-      "main returns an int, so its return formula must produce a whole number.",
+      "func int main() and functio entero main() must return a checked whole number.",
+      "FUNCTIO main() -> VACUO may use RETORNAR; without a value.",
       "Statements after return are unreachable and produce a warning.",
-      "If return is omitted, the hosted preview uses status 0 and reports a warning."
+      "Returning a value from a void/vacuo function is a type error."
     ],
-    code:`func int main() {
-  return 0;
+    code:`FUNCTIO main() -> VACUO {
+  IMPRIMIR("Done\\n");
+  RETORNAR;
 }`,
-    commands:["check","run"],
-    keywords:["exit","status","return code","main","function"]
+    commands:["coto sample spanglish","check","run"],
+    keywords:["exit","status","return code","main","function","retornar","vacuo","void"],
+    sample:"spanglish"
   },
   {
     id:"arithmetic",
@@ -1310,14 +1447,14 @@ bool in_range = score > 0 && score <= 100;`,
     id:"logic",
     category:"Formulas",
     title:"Boolean formulas",
-    summary:"Combine bool values with ! (not), && (and), and || (or) to describe a decision.",
+    summary:"Combine bool values with ! or not, && or and, and || or or to describe a decision.",
     points:[
-      "! reverses FIRE and HOLD.",
-      "&& is FIRE only when both sides are FIRE.",
-      "|| is FIRE when either side is FIRE; use parentheses when a formula mixes operators."
+      "! and not reverse FIRE and HOLD.",
+      "&& and and are FIRE only when both sides are FIRE.",
+      "|| and or are FIRE when either side is FIRE; use parentheses when a formula mixes operators."
     ],
-    code:`bool can_ship = paid && in_stock;
-bool needs_help = !ready || error;
+    code:`bool can_ship = paid and in_stock;
+bool needs_help = not ready or error;
 bool allowed = member && (ready || invited);`,
     commands:["check","run"],
     keywords:["logic","logical","and","or","not","condition","formula","truth table"]
@@ -1344,8 +1481,8 @@ display(label .. " / Ready: " .. ready .. "\\n");`,
     summary:"When a formula has several operators, Coto evaluates them in a predictable order. Parentheses are the clearest way to show intent.",
     points:[
       "First: parentheses and unary - or !; then *, /, and %; then + and -.",
-      "Next: <, <=, >, >=; then == and !=; then &&; then ||.",
-      "The text join operator .. is evaluated after the logical formula on each side."
+      "Next: text join ..; then <, <=, >, >=; then == and !=.",
+      "Logical &&/and runs before ||/or. Parentheses remain the clearest way to make mixed formulas explicit."
     ],
     code:`int result = (2 + 3) * 4;
 bool valid = result >= 10 && result != 20;
@@ -1416,27 +1553,82 @@ function syncCotoDocument(source:string,name:string,origin:CotoDocumentOrigin): 
   return update;
 }
 
-function openTerminal(shell?: string): any {
+function openTerminal(shell?: MiniOSState["shell"]): any {
   const sh     =   shell || state.shell;
   const conf   =   SHELLS[sh];
-  const w      =   makeWindow({ title:conf.label, icon:conf.icon, kind:"terminal", w:700, h:420 });
+  const w      =   makeWindow({ title:conf.label, icon:shellIcon(sh), kind:"terminal", w:700, h:420 });
   const term   =   el("div","term " + conf.cls);
   const scroll =   el("div","scroll");
   const iline  =   el("div","inputline");
   const prompt =   el("span","prompt");
-  const input  =   el("input","cmd"); input.spellcheck = false; input.autocapitalize = "off"; input.autocomplete = "off";
-  iline.append(prompt, input);
-  term.append(scroll, iline);
+  const input = el("span","cmd");
+  input.contentEditable="plaintext-only";
+  input.spellcheck=false;
+  input.setAttribute("role","textbox");
+  input.setAttribute("aria-label","Command");
+  const hint=el("span","suggestion");
+  const output=el("div","transcript");
+  const status=el("div","cs-status");
+  iline.append(prompt,input,hint);
+  scroll.append(output,status,iline);
+  term.append(scroll);
   w.body.appendChild(term);
 
-  const S: any = { shell:sh, cwd:state.fs, hist:[], hi:0, term, scroll };
-  w.onFocus = () => setTimeout(()=>input.focus(), 0);
-  term.onpointerdown = e => { if(window.getSelection().isCollapsed && e.target !== input) input.focus(); };
+  const S:any={shell:sh,cwd:state.fs,hist:[],hi:0,term,scroll:output};
+  const started=performance.now();
+  let duration="--", draft="", suggestion="", busy=false;
+  function bottom(){ scroll.scrollTop=scroll.scrollHeight; }
+  w.onResize=bottom;
+  function setLine(value:string){
+    input.textContent=value;
+    const selection=getSelection();
+    selection.selectAllChildren(input);
+    selection.collapseToEnd();
+    update();
+  }
+  function meters(){
+    if(S.shell!=="coto") return;
+    const line=input.textContent.trim();
+    const primary=COMMANDS[line.split(/\s/)[0].toLowerCase()]?.primary;
+    const tier=["rm","reset"].includes(primary) ? "3 · Delete" :
+      ["mv","mkdir","add","import-browser","import-html"].includes(primary) ? "2 · Write" :
+      line.includes("|") ? "1 · Transform" :
+      !line || ["ls","cat","stat","pwd","tabs","help","env","ps","history","tree"].includes(primary) ? "0 · Read only" : "--";
+    const elapsed=Math.floor((performance.now()-started)/1000);
+    const sigil=prompt.querySelector(".sigil");
+    if(sigil) sigil.textContent=tier.startsWith("3")?"⚖":tier.startsWith("2")?"◈":"❯";
+    status.innerHTML='<span>Tier '+tier+'</span><span>Object pipeline</span><span>Cmd [░░░░░░░░░░] '+(busy?'…':'--')+'</span><span>Ctx [░░░░░░░░░░] --</span><span>'+duration+'</span><span>⏲ '+elapsed+'s</span>';
+  }
+  function update(){
+    const line=input.textContent;
+    suggestion="";
+    if(S.shell==="coto" && line.trim()){
+      suggestion=S.hist.slice().reverse().find(h=>h.startsWith(line) && h!==line) || "";
+      const name=line.split(/\s/)[0].toLowerCase();
+      if(!suggestion && name && name.length<=64 && !COMMANDS[name]){
+        const prefix=Object.keys(COMMANDS).find(k=>k.startsWith(name) && available(S,k));
+        const candidate=prefix || suggestCorrection(S,name)?.name;
+        if(candidate) suggestion=candidate+line.slice(name.length);
+      }
+    }
+    hint.textContent=suggestion.startsWith(line) ? suggestion.slice(line.length) : suggestion ? "  → "+suggestion : "";
+    meters();
+    bottom();
+  }
+  const ticker=window.setInterval(meters,1000);
+  w.onFocus=()=>{ if(document.activeElement!==input) input.focus({preventScroll:true}); };
+  term.onclick=e=>{ if(e.target!==input && getSelection().isCollapsed){ input.focus(); setLine(input.textContent); } };
+  input.oninput=update;
+  input.onpaste=e=>{
+    e.preventDefault();
+    document.execCommand("insertText",false,e.clipboardData.getData("text/plain").replace(/[\r\n]+/g," "));
+  };
 
   function out(html: string, cls?: string){
     const d = el("div","line" + (cls ? " " + cls : ""));
     d.innerHTML = html;
-    scroll.appendChild(d);
+    output.appendChild(d);
+    if(cls==="err") S.failed=true;
     scroll.scrollTop = scroll.scrollHeight;
     return d;
   }
@@ -1445,47 +1637,71 @@ function openTerminal(shell?: string): any {
 
   function promptHTML(){
     const p = S.cwd;
+    if(S.shell==="dos") return esc(pathString(p,"win"))+"&gt;";
     if(S.shell === "powershell") return `<span class="p2">PS ${esc(pathString(p,"win"))}&gt;</span> `;
     if(S.shell === "bash") return `<span class="p1">${esc(state.user)}@${esc(state.host)}</span>:<span class="p2">${esc(pathString(p,"nix"))}</span>$ `;
-    if(S.shell === "coto") return `<span class="p3">CS</span> <span class="p2">${esc(pathString(p,"nix"))}</span> <span class="p1">›</span> `;
+    if(S.shell === "coto") return `${S.failed ? '<span class="err">! </span>' : ""}<span class="p3">CS</span> <span class="p2">${esc(pathString(p,"nix"))}</span> <span class="p1 sigil">❯</span> `;
     return `<span class="p3">➜</span>  <span class="p2">${esc(pathString(p,"nix"))}</span> <span class="p1">❯</span> `;
   }
   function refreshPrompt(){
     prompt.innerHTML = promptHTML();
     term.className = "term " + SHELLS[S.shell].cls;
-    w.setTitle(SHELLS[S.shell].label + " — " + pathString(S.cwd, S.shell === "powershell" ? "win" : "nix"));
-    w.iconEl.src = SHELLS[S.shell].icon; w.icon = SHELLS[S.shell].icon; syncTasks();
+    w.setTitle(SHELLS[S.shell].label + " — " + pathString(S.cwd, ["powershell","dos"].includes(S.shell) ? "win" : "nix"));
+    w.iconEl.src = shellIcon(S.shell); w.icon = shellIcon(S.shell); syncTasks();
   }
   S.refreshPrompt = refreshPrompt;
 
   banner(S);
   refreshPrompt();
-  setTimeout(()=>input.focus(), 30);
-
-  input.addEventListener("keydown", e => {
-    if(e.key === "Enter"){
-      const line = input.value;
-      out(promptHTML() + esc(line));
-      input.value = "";
-      if(line.trim()){ S.hist.push(line); S.hi = S.hist.length; }
-      try{ runCommand(S, line); }catch(err){ text(String(err), "err"); }
-      refreshPrompt();
-      scroll.scrollTop = scroll.scrollHeight;
-    } else if(e.key === "ArrowUp"){
+  update();
+  w.onFocus();
+  input.addEventListener("keydown",async e=>{
+    e.stopPropagation();
+    if(e.isComposing) return;
+    if((e.ctrlKey || e.metaKey) && e.key==="a"){
+      e.preventDefault(); getSelection().selectAllChildren(input); return;
+    }
+    const line=input.textContent;
+    const selection=getSelection();
+    if((e.key==="Home" || e.key==="End") && !e.shiftKey){
       e.preventDefault();
-      if(S.hi > 0){ S.hi--; input.value = S.hist[S.hi]; }
-    } else if(e.key === "ArrowDown"){
+      selection.selectAllChildren(input);
+      if(e.key==="Home") selection.collapseToStart(); else selection.collapseToEnd();
+      return;
+    }
+    if(e.key==="ArrowRight" && suggestion && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey &&
+       selection.isCollapsed && selection.focusNode===input.lastChild && selection.focusOffset===line.length){
+      e.preventDefault(); setLine(suggestion);
+    }else if(e.key==="Enter"){
       e.preventDefault();
-      if(S.hi < S.hist.length-1){ S.hi++; input.value = S.hist[S.hi]; }
-      else { S.hi = S.hist.length; input.value = ""; }
-    } else if(e.key === "Tab"){
+      if(busy) return;
+      out(prompt.innerHTML+esc(line));
+      if(line.trim()) S.hist.push(line);
+      S.hi=S.hist.length; draft=""; S.failed=false;
+      busy=true; setLine("");
+      const start=performance.now();
+      try{ await runCommand(S,line); }catch(err){ text(String(err),"err"); }
+      busy=false;
+      duration=Math.round(performance.now()-start)+"ms";
+      refreshPrompt(); update();
+    }else if(e.key==="ArrowUp" || e.key==="ArrowDown"){
       e.preventDefault();
-      complete(S, input);
-    } else if(e.key === "l" && e.ctrlKey){
-      e.preventDefault(); scroll.innerHTML = "";
-    } else if(e.key === "c" && e.ctrlKey && window.getSelection().isCollapsed){
-      out(promptHTML() + esc(input.value) + '<span class="dim">^C</span>');
-      input.value = "";
+      if(S.hi===S.hist.length) draft=line;
+      S.hi=Math.max(0,Math.min(S.hist.length,S.hi+(e.key==="ArrowUp"?-1:1)));
+      setLine(S.hist[S.hi] ?? draft);
+    }else if(e.key==="Tab"){
+      e.preventDefault();
+      const buffer={value:line};
+      complete(S,buffer); setLine(buffer.value);
+    }else if(e.key==="l" && e.ctrlKey){
+      e.preventDefault(); output.replaceChildren();
+    }else if(e.key==="c" && e.ctrlKey && selection.isCollapsed){
+      e.preventDefault(); out(promptHTML()+esc(line)+'<span class="dim">^C</span>');
+      S.hi=S.hist.length; setLine("");
+    }else if(e.key==="d" && e.ctrlKey && !line){
+      e.preventDefault(); w.close();
+    }else if(e.key==="Escape"){
+      hint.textContent=suggestion="";
     }
   });
   let cotoSyncTimer=0;
@@ -1496,22 +1712,19 @@ function openTerminal(shell?: string): any {
       S.out(`<span class="p3">↻ ${esc(update.name)}</span> <span class="dim">synced from ${esc(cotoOriginLabel(update.origin))}</span>`);
     },320);
   };
-  w.onClose=()=>{ if(cotoSyncTimer) window.clearTimeout(cotoSyncTimer); };
+  w.onClose=()=>{ clearInterval(ticker); if(cotoSyncTimer) window.clearTimeout(cotoSyncTimer); };
   S.win = w;
   return S;
 }
 
 function banner(S: any){
-  if(S.shell === "coto") return;
-  if(S.shell === "powershell"){
-    S.text(`Windows PowerShell (${activeTheme.shortName} Edition)`);
-    S.text("Copyright (C) Nobody. All bookmarks reserved.");
-  } else if(S.shell === "bash"){
-    S.text("GNU bash, web95-release 5.2.web  (x86_64-pc-browser)");
-  } else {
-    S.text("zsh 5.9 (web95) — oh-my-web95 loaded");
-  }
-  S.out(`Type <span class="hd">help</span> for commands, <span class="hd">ls</span> to list bookmarks, <span class="hd">open &lt;name&gt;</span> to launch one.`, "dim");
+  if(S.shell==="coto"){
+    S.text("Coto Shell (CS)   ·   MiniOS objects   ·   → accept   Enter run","hd");
+    S.text("help   list |> count   coto help   tabs","dim");
+  }else if(S.shell==="dos"){
+    S.text("MiniOS 95  MS-DOS Prompt");
+    S.text("Type DIR to list files or HELP for commands.");
+  }else S.text(SHELLS[S.shell].label+"  ·  MiniOS");
   S.text("");
 }
 
@@ -1575,12 +1788,12 @@ function splitPipeline(line: string): string[] {
   if(current.trim()) stages.push(current.trim());
   return stages;
 }
-function complete(S: any, input: HTMLInputElement){
+function complete(S: any, input: {value:string}){
   const val = input.value;
   const parts = tokenize(val);
   const partial = /\s$/.test(val) ? "" : (parts[parts.length-1] || "");
   if(parts.length <= 1 && !/\s$/.test(val)){
-    const names = Object.keys(COMMANDS).filter(c => c.startsWith(partial.toLowerCase()) && (!COMMANDS[c].shells || COMMANDS[c].shells.includes(S.shell)));
+    const names = Object.keys(COMMANDS).filter(c => c.startsWith(partial.toLowerCase()) && available(S,c));
     if(names.length === 1) input.value = names[0] + " ";
     else if(names.length > 1){ S.out(promptHTMLPlain(S) + esc(val), "dim"); S.text(names.join("  ")); }
     return;
@@ -1592,7 +1805,7 @@ function complete(S: any, input: HTMLInputElement){
   if(!isFolder(base)) return;
   const cands = (base.children||[]).map(c => c.name).filter(n => n.toLowerCase().startsWith(leaf.toLowerCase()));
   if(cands.length === 1){
-    const done = cands[0] + (isFolder(findChild(base, cands[0])) ? (S.shell === "powershell" ? "\\" : "/") : " ");
+    const done = cands[0] + (isFolder(findChild(base, cands[0])) ? (["powershell","dos"].includes(S.shell) ? "\\" : "/") : " ");
     const q = /\s/.test(cands[0]) ? '"' : "";
     input.value = val.slice(0, val.length - partial.length) + q + dirPart + done + (q ? '" ' : "");
   } else if(cands.length > 1){
@@ -1626,36 +1839,42 @@ function fmtCotoObjects(S: any, items: FileSystemNode[], folder?: FolderNode){
 }
 function fmtList(S: any, folder: FolderNode){
   const kids = sortedChildren(folder);
-  if(!kids.length){ S.text("(empty)", "dim"); return; }
+  if(S.shell==="dos"){
+    S.text(" Directory of "+pathString(folder,"win"));
+    S.text("");
+    for(const n of kids) S.text((isFolder(n)?"    <DIR>     ":"              ")+n.name);
+    const dirs=kids.filter(isFolder).length;
+    S.text("        "+(kids.length-dirs)+" File(s)");
+    S.text("        "+dirs+" Dir(s)");
+    return;
+  }
   if(S.shell === "coto"){
     fmtCotoObjects(S, kids, folder);
   } else if(S.shell === "powershell"){
     S.text("");
     S.text("    Directory: " + pathString(folder,"win"));
     S.text("");
-    S.out('<span class="hd">Mode     Name                           Target</span>');
-    S.out('<span class="hd">----     ----                           ------</span>');
-    kids.forEach(n => {
-      const mode = isFolder(n) ? "d----" : "-a---";
-      const name = n.name.length > 30 ? n.name.slice(0,29) + "…" : n.name;
-      const target = isFolder(n) ? String((n.children||[]).length) + " item(s)" : n.url;
-      S.out(esc(mode) + "    " + (isFolder(n) ? `<span class="dir">${esc(name.padEnd(31))}</span>` : esc(name.padEnd(31))) +
-            (isFolder(n) ? `<span class="dim">${esc(target)}</span>` : `<span class="lnk" data-url="${esc(normalizeUrl(n.url))}">${esc(target)}</span>`));
-    });
+    S.text("Mode   Name");
+    S.text("----   ----");
+    for(const n of kids){
+      if(isFolder(n)) S.text("d----  "+n.name);
+      else S.out("l----  "+esc(n.name)+' -> <span class="lnk" data-url="'+esc(normalizeUrl(n.url))+'">'+esc(n.url)+'</span>');
+    }
     S.text("");
   } else {
-    S.text("total " + kids.length);
+
     kids.forEach(n => {
-      const perm = isFolder(n) ? "drwxr-xr-x" : "-rw-r--r--";
+
       const name = isFolder(n)
         ? `<span class="dir">${esc(n.name)}/</span>`
         : `<span class="ok">${esc(n.name)}</span> <span class="dim">-&gt;</span> <span class="lnk" data-url="${esc(normalizeUrl(n.url))}">${esc(n.url)}</span>`;
-      S.out(`<span class="dim">${perm}  ${esc(state.user)}  ${esc(state.host)}</span>  ` + name);
+      S.out(name);
     });
   }
 }
 function notFound(S: any, cmd: string){
   playSystemSound("error");
+  if(S.shell==="dos") return S.text("Bad command or file name","err");
   if(S.shell === "powershell")
     S.text(cmd + " : The term '" + cmd + "' is not recognized as the name of a cmdlet, function, script file, or operable program.", "err");
   else if(S.shell === "bash") S.text("bash: " + cmd + ": command not found", "err");
@@ -1668,6 +1887,17 @@ const COMMANDS: Record<string, any> = {};
 function cmd(names: string, help: string, fn: any, shells?: MiniOSState["shell"][]){
   const list = names.split(/\s+/);
   list.forEach((n,i) => COMMANDS[n] = { run:fn, help, primary:list[0], alias:i>0, shells });
+}
+
+function available(S:any,name:string){
+  const c=Object.hasOwn(COMMANDS,name) && COMMANDS[name];
+  if(!c || (c.shells && !c.shells.includes(S.shell))) return false;
+  if(S.shell==="coto") return true;
+  if(name==="list") return false;
+  if(["ecosystem","layout","coto"].includes(c.primary)) return false;
+  if(S.shell==="dos") return "help dir cd chdir type md mkdir del rmdir ren move cls echo date time history ver exit open start tree edit notepad find shell settings theme explorer".split(" ").includes(name);
+  if(S.shell==="powershell") return !["man","xdg-open","nano","vi","vim","chsh"].includes(name);
+  return (!name.includes("-") || name==="xdg-open") && !"gci sl gl gc ri rni cls dir del ren pwsh write-host".split(" ").includes(name);
 }
 
 const COTO_COMMAND_PAIRS = [
@@ -1705,21 +1935,23 @@ cmd("help man get-help ?", "Show this list", (S) => {
   const seen = new Set();
   Object.keys(COMMANDS).forEach(k => {
     const c = COMMANDS[k];
-    if(c.alias || seen.has(c.primary) || (c.shells && !c.shells.includes(S.shell))) return;
+    if(seen.has(c.primary) || !available(S,k)) return;
     seen.add(c.primary);
-    const aliases = Object.keys(COMMANDS).filter(x => COMMANDS[x].primary === c.primary && x !== c.primary);
-    S.out('  <span class="ok">' + esc(c.primary.padEnd(12)) + '</span>' + esc(c.help) +
-          (aliases.length ? ' <span class="dim">(' + esc(aliases.join(", ")) + ')</span>' : ""));
+    const names=Object.keys(COMMANDS).filter(x=>COMMANDS[x].primary===c.primary && available(S,x));
+    const display=S.shell==="powershell" ? names.find(x=>x.includes("-")) || k : k;
+    const aliases=names.filter(x=>x!==display);
+    S.out('  <span class="ok">'+esc(display.padEnd(16))+'</span>'+esc(c.help)+
+      (aliases.length?' <span class="dim">('+esc(aliases.join(", "))+')</span>':""));
   });
   S.text("");
-  S.out('  <span class="dim">Close command typos autocorrect · Tab completes names · ↑/↓ walks history · Ctrl+L clears</span>');
+  S.out('  <span class="dim">Coto Shell: → accepts suggestions · Tab completes names · ↑/↓ walks history · Ctrl+L clears</span>');
   S.text("");
 });
 cmd("aliases alias get-alias", "Show Bash and PowerShell command pairs", (S) => printCotoVocabulary(S), ["coto"]);
 cmd("which command get-command", "Resolve a command or alias", (S,args) => {
   const requested = (args[0] || "").toLowerCase();
   if(!requested){ printCotoVocabulary(S); return; }
-  const command = COMMANDS[requested];
+  const command = Object.hasOwn(COMMANDS,requested) && COMMANDS[requested];
   if(!command || (command.shells && !command.shells.includes(S.shell))){
     S.text(`Get-Command: '${args[0]}' was not found in this shell.`, "err");
     return;
@@ -1729,7 +1961,7 @@ cmd("which command get-command", "Resolve a command or alias", (S,args) => {
   S.out(`<span class="p3">Aliases</span>  ${esc(aliases.join(", ") || "(none)")}`);
   S.out(`<span class="p3">Action</span>   ${esc(command.help)}`);
 }, ["coto"]);
-cmd("ls dir gci get-childitem l", "List the current folder", (S, args) => {
+cmd("ls dir gci get-childitem l list", "List the current folder", (S, args) => {
   const target = args.filter(a=>!a.startsWith("-"))[0];
   const n = resolve(target || ".", S.cwd);
   if(!n){ S.text("Cannot find path '" + target + "' because it does not exist.", "err"); return; }
@@ -1738,7 +1970,7 @@ cmd("ls dir gci get-childitem l", "List the current folder", (S, args) => {
 });
 cmd("cd chdir set-location sl", "Change folder", (S, args) => {
   const spec = args[0];
-  if(!spec){ if(S.shell !== "powershell") S.cwd = state.fs; else S.text(pathString(S.cwd,"win")); return; }
+  if(!spec){ if(!["powershell","dos"].includes(S.shell)) S.cwd = state.fs; else S.text(pathString(S.cwd,"win")); return; }
   if(spec === "-"){ S.cwd = S.prevCwd || S.cwd; return; }
   const n = resolve(spec, S.cwd);
   if(!n){ S.text((S.shell==="powershell" ? "Set-Location : Cannot find path '"+spec+"'." : "cd: no such file or directory: " + spec), "err"); return; }
@@ -1746,7 +1978,7 @@ cmd("cd chdir set-location sl", "Change folder", (S, args) => {
   S.prevCwd = S.cwd; S.cwd = n;
 });
 cmd("pwd get-location gl", "Print current folder", (S) => {
-  S.text(pathString(S.cwd, S.shell === "powershell" ? "win" : "nix"));
+  S.text(pathString(S.cwd, ["powershell","dos"].includes(S.shell) ? "win" : "nix"));
 });
 cmd("stat inspect get-item gi", "Inspect a folder or bookmark object", (S,args) => {
   const item = resolve(args.join(" ") || ".", S.cwd);
@@ -1841,7 +2073,7 @@ cmd("mv move ren rename-item rni", "Rename: mv <old> <new-name>", (S, args) => {
 });
 cmd("tree", "Show the whole bookmark tree", (S, args) => {
   const root = resolve(args[0] || ".", S.cwd) || S.cwd;
-  S.out('<span class="dir">' + esc(pathString(root, S.shell === "powershell" ? "win" : "nix")) + '</span>');
+  S.out('<span class="dir">' + esc(pathString(root, ["powershell","dos"].includes(S.shell) ? "win" : "nix")) + '</span>');
   (function walk(n, pre){
     const kids = (n.children||[]).slice().sort((a,b)=> (Number(isFolder(b))-Number(isFolder(a))) || a.name.localeCompare(b.name));
     kids.forEach((c,i) => {
@@ -1875,10 +2107,10 @@ cmd("grep where select-string", "Find bookmarks by name or url", (S, args) => {
   })(state.fs);
   if(!hits) S.text("No matches.", "dim");
 });
-cmd("shell chsh set-shell", "Switch shell: shell powershell|bash|zsh|coto", (S, args) => {
+cmd("shell chsh set-shell", "Switch shell: shell dos|powershell|bash|zsh|coto", (S, args) => {
   const name = (args[0]||"").toLowerCase();
-  const map = { powershell:"powershell", pwsh:"powershell", ps:"powershell", ps1:"powershell", bash:"bash", sh:"bash", zsh:"zsh", coto:"coto", cs:"coto", cotosh:"coto" };
-  if(!map[name]){ S.text("Available shells: powershell, bash, zsh, coto", "warn"); S.text("Current: " + SHELLS[S.shell].label, "dim"); return; }
+  const map = { dos:"dos", cmd:"dos", powershell:"powershell", pwsh:"powershell", ps:"powershell", ps1:"powershell", bash:"bash", sh:"bash", zsh:"zsh", coto:"coto", cs:"coto", cotosh:"coto" };
+  if(!Object.hasOwn(map,name)){ S.text("Available shells: dos, powershell, bash, zsh, coto", "warn"); S.text("Current: " + SHELLS[S.shell].label, "dim"); return; }
   S.shell = map[name];
   state.shell = S.shell; save(); applyChrome(); renderIcons();
   S.scroll.innerHTML = "";
@@ -1939,7 +2171,6 @@ function runCotoSource(S:any,verifyVm=false){
   if(!result.ok){ S.text("Coto execution stopped: source did not pass validation.","err"); return; }
   if(verifyVm) S.text(`VM/Coto preview verified · ${result.instructions} instruction(s)`,"ok");
   if(result.output) S.text(result.output.replace(/\n$/, ""));
-  result.priorityEvents.forEach(event => S.text(`makefirst → ${event}`,"p3"));
   S.text(`RETURN-CODE ${result.returnCode}`,result.returnCode === 0 ? "dim" : "warn");
 }
 
@@ -1997,7 +2228,7 @@ function cotoCli(S:any,args:string[]){
     S.out('<span class="hd">Coto toolchain — MiniOS hosted subsystem preview</span>');
     S.text("The reference compiler is a local C11 prototype. This browser preview runs a safe language subset and does not replace its native backends.","dim");
     [
-      ["coto guide [topic]","read the Coto Standard Library"],["coto open [topic]","open the library beside MiniEditor"],["coto edit","open shared source in MiniEditor"],["coto source","print shared .coto source"],["coto sample [name]","load hello, kitchen, or vm"],
+      ["coto guide [topic]","read the Coto Standard Library"],["coto open [topic]","open the library beside MiniEditor"],["coto edit","open shared source in MiniEditor"],["coto source","print shared .coto source"],["coto sample [name]","load hello, data, or spanglish"],
       ["coto check","parse and validate source"],["coto run","execute the hosted subset"],["coto build","build a local VM preview manifest"],
       ["coto vm-check","verify a VM preview"],["coto vm-run","verify and execute"],["coto targets","show reference compiler targets"],
       ["coto status","show Coto product-family status"],["coto copyright","show product ownership notice"]
@@ -2054,18 +2285,19 @@ function cotoCli(S:any,args:string[]){
     return;
   }
   if(sub === "targets"){
-    S.text("Reference compiler targets", "hd");
+    S.text("Verified reference compiler execution boundaries", "hd");
     COTO_TARGETS.forEach(([target,description])=>S.out(`  <span class="ok">${esc(target.padEnd(20))}</span>${esc(description)}`));
     return;
   }
   if(sub === "status" || sub === "subsystem" || sub === "version" || sub === "--version"){
     S.out('<span class="hd">Coto Product Family / MiniOS Integration</span>');
-    S.out('  <span class="ok">Coto Language</span>   working v0 prototype · hosted subset active here');
-    S.out('  <span class="ok">Coto Compiler</span>   local C11 reference · MiniOS parser preview active');
+    S.out('  <span class="ok">Coto Language</span>   v0 · Markdown data cards · qualified fields · Spanglish-Latin aliases');
+    S.out('  <span class="ok">Coto Compiler</span>   local C11 reference · MiniOS hosted syntax/runtime subset active');
     S.out('  <span class="ok">Coto Shell</span>      Bash + PowerShell hybrid · local object pipeline preview');
-    S.out('  <span class="warn">OS/Coto Core</span>    early boot-verified kernel foundation');
-    S.out('  <span class="ok">Coto Ecosystem</span>  integrated guide · editor · toolchain experience');
+    S.out('  <span class="warn">OS/Coto Core</span>    checked ELF64 kernel image · UEFI loader and boot still unverified');
+    S.out('  <span class="ok">Coto Ecosystem</span>  syntax-aware guide · editor · check/run preview · truthful roadmap labels');
     S.out('  <span class="p3">Storage</span>         local browser state · no account · no network');
+    S.out('  <span class="p3">Layout</span>          type <span class="hd">layout</span> for the OS/Coto directory model and its Warp 4 lineage');
     S.text(COTO_COPYRIGHT,"dim");
     return;
   }
@@ -2088,17 +2320,109 @@ cmd("explorer e", "Open a folder window", (S, args) => {
   openExplorer(n);
 });
 cmd("settings config prefs", "Open settings", (S) => { openSettings(); });
-cmd("appearance theme os", "Switch desktop style: theme win95|macos9", (S, args) => {
+cmd("appearance theme os", "Switch desktop style: theme win95|macos9|oscoto", (S, args) => {
   const requested = (args[0] || "").toLowerCase();
-  const aliases = { win95:"win95", windows:"win95", windows95:"win95", mac:"macos9", macos:"macos9", macos9:"macos9" };
+  const aliases = {
+    win95:"win95", windows:"win95", windows95:"win95",
+    mac:"macos9", macos:"macos9", macos9:"macos9",
+    coto:"oscoto", oscoto:"oscoto", "os/coto":"oscoto", os2:"oscoto", "os/2":"oscoto"
+  };
   const appearance = aliases[requested] as Appearance | undefined;
   if(!appearance){
-    S.text("Desktop styles: win95, macos9", "warn");
+    S.text("Desktop styles: " + Object.keys(THEMES).join(", "), "warn");
     S.text("Current: " + state.appearance, "dim");
     return;
   }
   setAppearance(appearance);
   S.text("Desktop style set to " + activeTheme.name, "ok");
+});
+const OSCOTO_LAYOUT: [string, string, string][] = [
+  ["/System",   "Immutable OS core",        "read-only; an update swaps the whole image, so nothing rots"],
+  ["/Software", "Self-contained bundles",   "one folder per app — drag it in to install, drag it out to remove"],
+  ["/Users",    "Isolated profiles",        "an app writes only to /Users/<you>/Data/<App>, wiped with the app"],
+  ["/Drives",   "Named hardware mounts",    "/Drives/Backup_SSD — never E:\\, never /run/media/<you>"],
+  ["/Config",   "Plain-text global settings","JSON or TOML in one place, instead of a registry or 50 syntaxes"]
+];
+
+/* Where the OS/Coto model comes from: Warp 4's four good ideas, kept and modernised.
+   Design notes for the concept — this desktop is a browser page and enforces none of it. */
+const OSCOTO_PILLARS: { id:string; title:string; from:string; lines:string[] }[] = [
+  {
+    id:"objects",
+    title:"Workplace Shell objects",
+    from:"Warp 4's object-oriented UI",
+    lines:[
+      "A bundle in /Software is one object: its methods (code), properties (config) and state (its data sandbox).",
+      "Dropping a data object from /Users/<you>/Data onto an app object hands over a capability, not a file path.",
+      "The System Broker mediates the exchange, so neither side gains reach it was not given."
+    ]
+  },
+  {
+    id:"vm",
+    title:"VM/Coto containment",
+    from:"Warp 4's preemptive multitasking",
+    lines:[
+      "Warp preempted CPU time. OS/Coto preempts memory and capability access as well.",
+      "An unstable bundle is suspended, restarted or killed inside its own .vmcoto container.",
+      "A leak stays in the sandbox — /System and /Config are never in reach of it."
+    ]
+  },
+  {
+    id:"runtime",
+    title:"Native Coto runtime",
+    from:"Warp 4's integrated JVM",
+    lines:[
+      "Warp shipped Java as a first-class citizen. OS/Coto ships the Coto Ecosystem as the language of the OS.",
+      "C's performance, Lua's small footprint, COBOL's structural rigidity.",
+      "The Broker can verify a rigid Coto payload ahead of time, so it can optimise it."
+    ]
+  },
+  {
+    id:"fs",
+    title:"Bundle-aware storage",
+    from:"Warp 4's HPFS",
+    lines:[
+      "HPFS beat FAT on speed, long names and fragmentation. Same intent, aimed at bundles instead of files.",
+      "A write inside a .vmcoto sandbox is atomic, so a power cut cannot leave half an app behind.",
+      "Indexing is tuned for whole bundles and data sandboxes, not for a general-purpose tree."
+    ]
+  }
+];
+
+cmd("layout sysroot hier", "OS/Coto design notes: layout [tree|objects|vm|runtime|fs|all]", (S, args) => {
+  const gap = () => S.out("&nbsp;");            // an empty line collapses under pre-wrap
+  const topic = (args[0] || "tree").toLowerCase();
+  const showTree = topic === "tree" || topic === "all";
+  const pillars = topic === "all" ? OSCOTO_PILLARS : OSCOTO_PILLARS.filter(p => p.id === topic);
+
+  if(!showTree && !pillars.length){
+    S.text("Topics: tree, " + OSCOTO_PILLARS.map(p => p.id).join(", ") + ", all", "warn");
+    return;
+  }
+
+  if(showTree){
+    S.out('<span class="hd">OS/Coto — unified directory layout</span>');
+    S.out('<span class="dir">/</span>');
+    OSCOTO_LAYOUT.forEach(([dir, title, note], i) => {
+      const last = i === OSCOTO_LAYOUT.length - 1;
+      S.out('<span class="dim">' + (last ? "└── " : "├── ") + '</span>' +
+            '<span class="dir">' + esc(dir.slice(1).padEnd(10)) + '</span>' +
+            '<span class="ok">' + esc(title.padEnd(28)) + '</span>');
+      S.out('<span class="dim">' + (last ? "    " : "│   ") + '</span><span class="dim">' + esc(note) + '</span>');
+    });
+    gap();
+    S.out('<span class="warn">Left out on purpose:</span> the registry, drive letters, /etc /var /sbin, and apps shattered across /usr/bin, /lib and /share.', "dim");
+  }
+
+  pillars.forEach(p => {
+    if(showTree || p !== pillars[0]) gap();
+    S.out('<span class="hd">' + esc(p.title) + '</span>  <span class="dim">from ' + esc(p.from) + '</span>');
+    p.lines.forEach(line => S.out('  <span class="p3">·</span> ' + esc(line)));
+  });
+
+  gap();
+  if(showTree && topic !== "all") S.text("More: layout " + OSCOTO_PILLARS.map(p => p.id).join(" | layout ") + " | layout all", "dim");
+  S.text("A design note for the OS/Coto concept — this desktop only borrows its look. Try: theme oscoto", "dim");
 });
 cmd("engine", "Set search engine: engine google", (S, args) => {
   const k = (args[0]||"").toLowerCase();
@@ -2170,7 +2494,7 @@ cmd("exit quit logout", "Close this terminal", (S) => { S.win.close(); });
 cmd("reset factory-reset", "Wipe everything and start fresh", async (S) => {
   if(await ask("This erases all your folders, bookmarks and notes. Continue?", `Reset ${activeTheme.shortName}`)){
     await wipe();
-    state = defaults(); activeTheme = themeFor(state.appearance); ICONS = activeTheme.icons; WALLPAPER_PRESETS = activeTheme.wallpapers;
+    state = defaults(); todayVisible=state.showToday; activeTheme = themeFor(state.appearance); ICONS = activeTheme.icons; WALLPAPER_PRESETS = activeTheme.wallpapers;
     reindex(); save(); applyChrome(); refreshWindowIcons(); refreshAll();
     S.text("Reset complete.", "ok");
   } else S.text("Cancelled.", "dim");
@@ -2182,7 +2506,7 @@ function runCotoPipeline(S:any, raw:string): boolean {
 
   const source = tokenize(stages[0]);
   const sourceName = (source.shift() || "").toLowerCase();
-  if(!["ls","dir","gci","get-childitem","l"].includes(sourceName)){
+  if(!["ls","list","dir","gci","get-childitem","l"].includes(sourceName)){
     S.text("cs: an object pipeline starts with ls or Get-ChildItem", "err");
     return true;
   }
@@ -2196,10 +2520,16 @@ function runCotoPipeline(S:any, raw:string): boolean {
 
   let objects = sortedChildren(folder);
   for(const stage of stages.slice(1)){
-    const parts = tokenize(stage);
+    const parts = tokenize(stage.replace(/^>\s*/,""));
     const stageName = (parts.shift() || "").toLowerCase();
     const expression = parts.join(" ").trim();
 
+    if(stageName==="filter" && /^(type|name) eq /i.test(expression)){
+      const value=parts.slice(2).join(" ").toLowerCase();
+      objects=objects.filter(n=>parts[0].toLowerCase()==="type" ?
+        (isFolder(n)?["folder","dir","directory"]:["file","link"]).includes(value) : n.name.toLowerCase()===value);
+      continue;
+    }
     if(["grep","where","select-string"].includes(stageName)){
       if(!expression){ S.text(`${stageName}: missing filter text`, "err"); return true; }
       const query = expression.toLowerCase();
@@ -2223,7 +2553,7 @@ function runCotoPipeline(S:any, raw:string): boolean {
 
     if(["sort","sort-object"].includes(stageName)){
       const property = parts.find(part => !part.startsWith("-"))?.toLowerCase() || "name";
-      const descending = parts.some(part => /^(?:-r|-descending)$/i.test(part));
+      const descending = parts.some(part => /^(?:-r|-descending|--desc)$/i.test(part));
       objects.sort((a,b) => {
         const left = property === "type" || property === "kind" ? (isFolder(a) ? "folder" : "link") : a.name;
         const right = property === "type" || property === "kind" ? (isFolder(b) ? "folder" : "link") : b.name;
@@ -2232,7 +2562,7 @@ function runCotoPipeline(S:any, raw:string): boolean {
       continue;
     }
 
-    if(["head","first","select-object"].includes(stageName)){
+    if(["take","head","first","select-object"].includes(stageName)){
       const firstIndex = parts.findIndex(part => /^-first$/i.test(part));
       const amountText = stageName === "select-object" ? parts[firstIndex + 1] : parts[0];
       const amount = Math.max(0, Math.min(100, parseInt(amountText || "10",10) || 10));
@@ -2240,7 +2570,7 @@ function runCotoPipeline(S:any, raw:string): boolean {
       continue;
     }
 
-    if(["wc","measure","measure-object"].includes(stageName)){
+    if(["count","wc","measure","measure-object"].includes(stageName)){
       S.out('<span class="p3">Count</span>  ' + objects.length);
       return true;
     }
@@ -2254,7 +2584,7 @@ function runCotoPipeline(S:any, raw:string): boolean {
   return true;
 }
 
-const AUTOCORRECT_COMMANDS=new Set([
+const SUGGESTIBLE_COMMANDS=new Set([
   "help","aliases","which","ls","cd","pwd","stat","env","ps","open","cat","tree","search","grep","clear","echo","date","sound","whoami","history",
   "notepad","edit","coto","ecosystem","check","run","build","source","guide","samples","targets","subsystem","copyright","explorer","settings","neofetch","export"
 ]);
@@ -2275,11 +2605,11 @@ function commandEditDistance(left:string,right:string):number {
   return rows[a.length][b.length];
 }
 
-function autocorrectCommand(S:any,name:string):{name:string;command:any}|null {
+function suggestCorrection(S:any,name:string):{name:string;command:any}|null {
   if(name.length < 3 || /[^a-z0-9+?_-]/i.test(name)) return null;
   const bestByPrimary=new Map<string,{name:string;command:any;distance:number}>();
   Object.entries(COMMANDS).forEach(([candidate,command]:[string,any])=>{
-    if((command.shells && !command.shells.includes(S.shell)) || !AUTOCORRECT_COMMANDS.has(command.primary)) return;
+    if((command.shells && !command.shells.includes(S.shell)) || !SUGGESTIBLE_COMMANDS.has(command.primary)) return;
     const distance=commandEditDistance(name,candidate);
     const current=bestByPrimary.get(command.primary);
     if(!current || distance < current.distance) bestByPrimary.set(command.primary,{name:candidate,command,distance});
@@ -2292,26 +2622,22 @@ function autocorrectCommand(S:any,name:string):{name:string;command:any}|null {
 }
 
 function runCommand(S, line){
-  const raw = line.trim();
+  const raw = S.shell==="dos" ? line.trim().replace(/^cd(?=\.\.|\\)/i,"cd ") : line.trim();
   if(!raw) return;
+  if(S.shell==="dos" && /^ver$/i.test(raw)) return S.text("MiniOS 95  MS-DOS Prompt");
   if(S.shell === "coto" && runCotoPipeline(S, raw)) return;
   const parts = tokenize(raw);
+  if(!parts.length) return;
   const name = parts[0].toLowerCase();
   const args = parts.slice(1);
   // "cd.." and "./name" niceties
-  const c = COMMANDS[name] && (!COMMANDS[name].shells || COMMANDS[name].shells.includes(S.shell)) ? COMMANDS[name] : null;
+  const c = available(S,name) ? COMMANDS[name] : null;
   if(c) return c.run(S, args, raw);
   // maybe it's a bookmark name or url typed directly
   const direct = resolve(raw, S.cwd);
   if(direct && !isFolder(direct)) return COMMANDS.open.run(S, [raw]);
   if(direct && isFolder(direct)) return COMMANDS.cd.run(S, [raw]);
   if(looksLikeUrl(raw)) return COMMANDS.open.run(S, [raw]);
-  const corrected=autocorrectCommand(S,name);
-  if(corrected){
-    const correctedRaw=corrected.name + raw.slice(parts[0].length);
-    S.out(`<span class="dim">autocorrect:</span> <span class="warn">${esc(parts[0])}</span> <span class="dim">→</span> <span class="ok">${esc(corrected.name)}</span>`);
-    return corrected.command.run(S,args,correctedRaw);
-  }
   notFound(S, parts[0]);
 }
 document.addEventListener("click", e => {
@@ -2620,7 +2946,7 @@ function openMiniEditor(options:{coto?:boolean;guide?:boolean;guideTopic?:string
   guidePanel.setAttribute("aria-label","Coto Standard Library");
   const guideHeader=el("div","npp-guide-header");
   const guideIcon=el("img"); guideIcon.src=ICONS.coto; guideIcon.alt="";
-  const guideIdentity=el("span"); guideIdentity.append(el("strong",null,"Coto Standard Library"),el("small",null,"SYNTAX · FUNCTIONS · FORMULAS"));
+  const guideIdentity=el("span"); guideIdentity.append(el("strong",null,"Coto Standard Library"),el("small",null,"DATA · SYNTAX · FUNCTIONS · FORMULAS"));
   const guideClose=el("button","npp-guide-close","×"); guideClose.type="button"; guideClose.title="Close Coto Standard Library";
   guideHeader.append(guideIcon,guideIdentity,guideClose);
   const guideSearch=el("div","npp-guide-search");
@@ -2938,7 +3264,7 @@ function openMiniEditor(options:{coto?:boolean;guide?:boolean;guideTopic?:string
       ? `${matches.length} ${matches.length === 1 ? "result" : "results"} for “${query}”`
       : `No Coto references found for “${query}”`;
     if(!matches.length){
-      guideResultList.replaceChildren(el("p","npp-guide-empty","Try a function name such as display, a type such as bool, or a formula such as divide."));
+          guideResultList.replaceChildren(el("p","npp-guide-empty","Try data card, Spanglish, display, bool, or arithmetic."));
     }else{
       guideResultList.replaceChildren(...matches.map(topic=>{
         const result=el("button","npp-guide-result"); result.type="button";
@@ -3045,6 +3371,119 @@ function openMiniEditor(options:{coto?:boolean;guide?:boolean;guideTopic?:string
 /* ============================================================
    13. Settings
    ============================================================ */
+function browserAction(fn:()=>Promise<unknown>){
+  return ()=>void fn().catch(e=>say(e.message,"Browser"));
+}
+function browserSettings(){
+  const group=el("fieldset");
+  group.append(el("legend",null,"Browser integration"));
+  if(!AS_EXT){group.append("Available in the unpacked extension.");return group;}
+  group.append(el("div","hint","Optional access. Browser bookmarks stay read-only and separate from imported copies."));
+  const row=el("div","row");
+  for(const name of Object.keys(labels) as Access[]){
+    const checkbox=el("input"); checkbox.type="checkbox";
+    const label=el("label"); label.append(checkbox,labels[name]); row.append(label);
+    const sync=async()=>{checkbox.checked=await granted(name);};
+    void sync();
+    checkbox.onchange=browserAction(async()=>{
+      try{
+        if(checkbox.checked) await allow(name);
+        else await chrome.permissions.remove({permissions:[name]});
+      }finally{ await sync(); }
+    });
+  }
+  group.append(row);
+  return group;
+}
+
+function browserView(mode:"tabs"|"bookmarks"|"find",initial=""){
+  const title=mode==="find"?"Find":labels[mode];
+  const w=makeWindow({title,icon:mode==="find"?ICONS.find:ICONS.folderOpen,kind:"browser",w:610,h:420});
+  const toolbar=el("form","toolbar");
+  const field=el("input"); field.type="search"; field.value=initial;
+  field.placeholder=mode==="find"?"Search tabs, bookmarks or the Web":"Filter "+title;
+  field.setAttribute("aria-label",field.placeholder);
+  const button=el("button",null,mode==="find"?"Search Web":"Refresh");
+  toolbar.append(field,button);
+  const list=el("div","live-list in");
+  const status=el("div","status");
+  status.append(el("div",null,"Double-click or press Enter to open"));
+  w.body.append(toolbar,list,status);
+  let generation=0;
+  async function render(){
+    const current=++generation;
+    const query=field.value.trim().toLowerCase();
+    const content=document.createDocumentFragment();
+    function group(name:string){content.append(el("strong",null,name));}
+    function add(name:string,detail:string,action:()=>void){
+      if(!(name+" "+detail).toLowerCase().includes(query)) return;
+      const item=el("div","live-item");
+      item.tabIndex=0; item.setAttribute("role","button");
+      item.append(el("span",null,name),el("small",null,detail));
+      item.title=name+" — "+detail;
+      item.ondblclick=action;
+      item.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();action();}};
+      content.append(item);
+    }
+    function enable(name:Access){
+      const b=el("button",null,"Enable "+labels[name]+"…");
+      b.onclick=browserAction(async()=>{await allow(name);await render();});
+      content.append(b);
+    }
+    try{
+      if(mode!=="bookmarks"){
+        if(await granted("tabs")){
+          let last=-1;
+          for(const t of (await liveTabs()).sort((a,b)=>a.windowId-b.windowId||a.index-b.index)){
+            if(last!==t.windowId){last=t.windowId; group("Window "+last);}
+            add((t.active?"● ":"")+t.title,"#"+t.id+"  "+(t.url||""),browserAction(()=>activate(t.id)));
+          }
+        }else enable("tabs");
+      }
+      if(mode!=="tabs"){
+        if(await granted("bookmarks")){
+          group("Browser Bookmarks  ·  Read only");
+          function visit(nodes:chrome.bookmarks.BookmarkTreeNode[],path:string){
+            for(const n of nodes){
+              if(n.url) add(n.title||n.url,path+n.url,()=>go(n.url));
+              else visit(n.children||[],path+(n.title?n.title+" / ":""));
+            }
+          }
+          visit(await chrome.bookmarks.getTree(),"");
+        }else enable("bookmarks");
+      }
+    }catch{group("Browser data unavailable. Check permissions or refresh.");}
+    if(mode==="find"){
+      group("MiniOS bookmarks");
+      for(const n of Object.values(byId) as FileSystemNode[]){
+        if(n.type==="link") add(n.name,n.url,()=>go(n.url));
+      }
+    }
+    if(current!==generation) return;
+    const count=content.querySelectorAll(".live-item").length;
+    if(!count) group("No matching items");
+    list.replaceChildren(content);
+    status.firstElementChild.textContent=count+" items  ·  Double-click or press Enter to open";
+  }
+  toolbar.onsubmit=e=>{
+    e.preventDefault();
+    if(mode==="find" && field.value.trim()) go(searchUrl(field.value.trim()));
+    else void render();
+  };
+  field.oninput=()=>void render();
+  const stop=watchBrowser(render);
+  w.onClose=()=>{generation++;stop();};
+  void render(); field.focus();
+}
+
+cmd("tabs","List live browser tabs and IDs",async S=>{
+  for(const t of await liveTabs()) S.text(t.id+"  W"+t.windowId+"  "+t.title);
+},["coto"]);
+cmd("switch","Activate a browser tab by ID",async (S,args)=>{
+  if(!/^\d+$/.test(args[0])) return S.text("Usage: switch <tab ID>","err");
+  await activate(Number(args[0]));
+},["coto"]);
+
 function openSettings(){
   const ex = wins.find(w => w.kind === "settings");
   if(ex){ focusWin(ex); return; }
@@ -3055,13 +3494,13 @@ function openSettings(){
   // operating system personality
   const fsSystem = el("fieldset"); fsSystem.appendChild(el("legend",null,"Desktop style"));
   const systemChoices = el("div","os-choices");
-  (["win95","macos9"] as Appearance[]).forEach(appearance => {
+  (Object.keys(THEMES) as Appearance[]).forEach(appearance => {
     const profile = THEMES[appearance];
     const label = el("label","os-choice");
     const radio = el("input"); radio.type = "radio"; radio.name = "appearance"; radio.value = appearance;
     radio.checked = state.appearance === appearance;
     const preview = el("img"); preview.src = profile.icons.computer; preview.alt = "";
-    const copy = el("span"); copy.append(el("strong",null,profile.name),el("small",null,appearance === "win95" ? "Windows desktop and taskbar" : "Platinum windows and menu bar"));
+    const copy = el("span"); copy.append(el("strong",null,profile.name),el("small",null,profile.blurb));
     radio.onchange = () => {
       if(!radio.checked) return;
       setAppearance(appearance);
@@ -3071,8 +3510,13 @@ function openSettings(){
     label.append(radio,preview,copy);
     systemChoices.appendChild(label);
   });
-  fsSystem.append(systemChoices,el("div","hint","The same folders, notes, apps, and terminal are shared between both styles."));
-  box.appendChild(fsSystem);
+  fsSystem.append(systemChoices,el("div","hint","The same folders, notes, apps, and terminal are shared between every style."));
+  const intro=el("input"); intro.type="checkbox"; intro.checked=state.intro;
+  intro.onchange=()=>{state.intro=intro.checked; save();};
+  const labelIntro=el("label"); labelIntro.append(intro,"Play intro when a window starts on MiniOS");
+  const restart=el("button",null,"Restart MiniOS…"); restart.onclick=restartMiniOS;
+  const startRow=el("div","row"); startRow.append(labelIntro,restart);fsSystem.append(startRow);
+  box.append(fsSystem,browserSettings());
 
   // shell
   const fsShell = el("fieldset"); fsShell.appendChild(el("legend",null,"Default shell"));
@@ -3085,7 +3529,7 @@ function openSettings(){
     rowShell.appendChild(lab);
   });
   fsShell.appendChild(rowShell);
-  fsShell.appendChild(el("div","hint","New terminals start in this shell. Switch any time with: shell bash, shell zsh, shell powershell, or shell coto (CS)."));
+  fsShell.appendChild(el("div","hint","New terminals start in this shell. Switch any time with: shell dos, shell bash, shell zsh, shell powershell, or shell coto (CS)."));
   box.appendChild(fsShell);
 
   // search
@@ -3113,9 +3557,9 @@ function openSettings(){
   r2b.appendChild(labOmni); fsSearch.appendChild(r2b);
   const r2c = el("div","row");
   const labToday = el("label");
-  const cbToday = el("input"); cbToday.type = "checkbox"; cbToday.checked = !!state.showToday;
-  cbToday.onchange = () => { state.showToday = cbToday.checked; save(); applyChrome(); };
-  labToday.append(cbToday, el("span",null,"Show MiniOS Today on the desktop"));
+  const cbToday = el("input"); cbToday.id="startup-setting"; cbToday.type = "checkbox"; cbToday.checked = !!state.showToday;
+  cbToday.onchange = () => { todayVisible=state.showToday = cbToday.checked; save(); applyChrome(); };
+  labToday.append(cbToday, el("span",null,"Show MiniOS Today at startup"));
   r2c.appendChild(labToday); fsSearch.appendChild(r2c);
   box.appendChild(fsSearch);
 
@@ -3362,7 +3806,7 @@ function openSettings(){
   const bReset = el("button",null,"Reset everything");
   bReset.onclick = async () => {
     if(await ask("Erase all folders, bookmarks, notes and settings?",`Reset ${activeTheme.shortName}`)){
-      await wipe(); state = defaults(); activeTheme = themeFor(state.appearance); ICONS = activeTheme.icons; WALLPAPER_PRESETS = activeTheme.wallpapers;
+      await wipe(); state = defaults(); todayVisible=state.showToday; activeTheme = themeFor(state.appearance); ICONS = activeTheme.icons; WALLPAPER_PRESETS = activeTheme.wallpapers;
       reindex(); save(); applyChrome(); refreshWindowIcons(); refreshAll();
     }
   };
@@ -3505,7 +3949,30 @@ function openHelp(){
   const box = el("div","fields in"); box.style.background = "#fff"; box.style.userSelect = "text";
   box.innerHTML = `
     <h2 style="margin:0 0 6px;font-size:15px">${esc(activeTheme.shortName)}</h2>
-    <div class="hint" style="margin-bottom:10px">A new tab page that behaves like a small classic desktop. Switch between Windows 95 and Mac OS 9 without changing your folders, notes, or apps.</div>
+    <div class="hint" style="margin-bottom:10px">A new tab page that behaves like a small classic desktop. Switch between Windows 95, Mac OS 9, and OS/Coto without changing your folders, notes, or apps.</div>
+    <fieldset><legend>OS/Coto</legend>
+      <div class="hint">
+        A third desktop style: the flat workplace shell of OS/2 with the clutter taken out — square windows, one thin
+        border, no bevels, and a single root instead of drive letters.<br>
+        Its layout is the point: <kbd>/System</kbd> immutable core · <kbd>/Software</kbd> self-contained bundles ·
+        <kbd>/Users</kbd> sandboxed profiles · <kbd>/Drives</kbd> named mounts · <kbd>/Config</kbd> plain-text settings.<br>
+        No registry, no <kbd>C:\\</kbd>, no <kbd>/etc</kbd> or <kbd>/var</kbd>, and no app scattered across three directories.<br><br>
+        <b>What it keeps from Warp 4:</b><br>
+        • <b>Workplace Shell objects</b> — a bundle is an object with methods, properties and state; dropping data on an
+        app hands over a capability, brokered, rather than a file path. <kbd>layout objects</kbd><br>
+        • <b>VM/Coto containment</b> — Warp preempted CPU time, this preempts memory and capability access too, so a
+        bad bundle dies inside its own <kbd>.vmcoto</kbd> container. <kbd>layout vm</kbd><br>
+        • <b>A native runtime</b> — Warp shipped Java as a first-class citizen; here the Coto Ecosystem <i>is</i> the
+        language of the OS. <kbd>layout runtime</kbd><br>
+        • <b>Bundle-aware storage</b> — HPFS's speed and resilience, aimed at whole bundles, with atomic sandbox
+        writes. <kbd>layout fs</kbd><br><br>
+        <b>Its desktop:</b> a status strip of live panels over a menu bar carrying nine workspaces, and a launch dock
+        in place of a taskbar. Windows belong to the workspace they opened on; the <i>Windows</i> menu lists whatever is
+        on this one. Maximise a window and the strip folds down to the mark and the menu bar.<br><br>
+        Switch with <kbd>theme oscoto</kbd> or Settings → Desktop style; open Coto Shell and type <kbd>layout</kbd> for the tree,
+        <kbd>layout all</kbd> for everything. The design notes describe the OS/Coto concept — this page only borrows its look.
+      </div>
+    </fieldset>
     <fieldset><legend>Desktop</legend>
       <div class="hint">
         • <b>Double-click</b> a folder to open a window; double-click a shortcut to go there.<br>
@@ -3520,19 +3987,21 @@ function openHelp(){
     </fieldset>
     <fieldset><legend>Terminal</legend>
       <div class="hint">
-        Pick your shell in Settings, or type <kbd>shell bash</kbd> / <kbd>shell zsh</kbd> / <kbd>shell powershell</kbd> / <kbd>shell coto</kbd>.<br><br>
+        Pick your shell in Settings, or type <kbd>shell dos</kbd> / <kbd>shell bash</kbd> / <kbd>shell zsh</kbd> / <kbd>shell powershell</kbd> / <kbd>shell coto</kbd>.<br><br>
+        Use <kbd>dir</kbd> in MS-DOS Prompt. Open <kbd>shell coto</kbd> for the examples below.<br>
+        <kbd>list |&gt; count</kbd> counts local objects. <kbd>tabs</kbd> lists live IDs and <kbd>switch ID</kbd> activates a tab after you enable Windows &amp; Tabs.<br>
         <b>Coto subsystem:</b> <kbd>guide</kbd> <kbd>guide structure</kbd> <kbd>coto open</kbd> <kbd>coto edit</kbd> <kbd>coto check</kbd> <kbd>coto run</kbd> <kbd>coto build</kbd> <kbd>coto copyright</kbd><br>
         Coto Shell blends Bash flow with PowerShell verbs and structured output. Try <kbd>aliases</kbd>, <kbd>ls | grep dev</kbd>, or <kbd>Get-ChildItem | Where-Object type=folder</kbd>.<br>
-        The searchable <b>Coto Standard Library</b> lives inside MiniEditor; press <kbd>F1</kbd> to look up syntax, types, functions, and formulas. Type <kbd>guide open arithmetic</kbd> in Coto Shell to open a reference beside the code.<br>
-        The integrated compiler runs a safe browser-hosted subset inspired by the working Coto v0 reference compiler.<br>
+        The searchable <b>Coto Standard Library</b> lives inside MiniEditor; press <kbd>F1</kbd> to learn Markdown data cards, qualified fields, Spanglish-Latin aliases, types, functions, and formulas. Try <kbd>guide open data-cards</kbd> or <kbd>guide open spanglish</kbd> in Coto Shell.<br>
+        The integrated compiler executes the matching browser-hosted subset. Backend-only and roadmap syntax are labeled instead of simulated.<br>
         <b>${esc(COTO_COPYRIGHT)}</b><br><br>
         <b>Getting around:</b> <kbd>ls</kbd> <kbd>cd Dev</kbd> <kbd>cd ..</kbd> <kbd>pwd</kbd> <kbd>tree</kbd><br>
         <b>Using links:</b> <kbd>open github</kbd> <kbd>cat github</kbd> <kbd>grep hacker</kbd> <kbd>search rust traits</kbd><br>
         <b>Editing:</b> <kbd>mkdir Recipes</kbd> <kbd>add Docs docs.claude.com</kbd> <kbd>mv old new</kbd> <kbd>rm -r Old</kbd><br>
         <b>Looks:</b> <kbd>wallpaper logo fit 45%</kbd> <kbd>wallpaper none</kbd> <kbd>wallpaper tile</kbd><br>
-        <b>Extras:</b> <kbd>coto</kbd> <kbd>sound test</kbd> <kbd>neofetch</kbd> <kbd>history</kbd> <kbd>notepad</kbd> <kbd>minieditor</kbd> <kbd>export</kbd> <kbd>import-browser</kbd> <kbd>help</kbd><br><br>
+        <b>Extras:</b> <kbd>coto</kbd> <kbd>layout</kbd> <kbd>sound test</kbd> <kbd>neofetch</kbd> <kbd>history</kbd> <kbd>notepad</kbd> <kbd>minieditor</kbd> <kbd>export</kbd> <kbd>import-browser</kbd> <kbd>help</kbd><br><br>
         PowerShell names work too — <kbd>Get-ChildItem</kbd>, <kbd>Set-Location</kbd>, <kbd>Remove-Item</kbd>, <kbd>cls</kbd>.
-        Close command typos autocorrect with a visible note. <kbd>Tab</kbd> completes, <kbd>↑</kbd>/<kbd>↓</kbd> walks history, <kbd>Ctrl+L</kbd> clears.
+        In Coto Shell, Right Arrow accepts a suggestion and Enter runs the buffer. <kbd>Tab</kbd> completes, <kbd>↑</kbd>/<kbd>↓</kbd> walks history, <kbd>Ctrl+L</kbd> clears.
       </div>
     </fieldset>
     <fieldset><legend>Shortcuts</legend>
@@ -3575,6 +4044,35 @@ function openHelp(){
 /* ============================================================
    15. Start menu
    ============================================================ */
+function launchShell(value:string){
+  const name=value.toLowerCase();
+  const profile=["cmd","command","command.com"].includes(name)?"dos":name==="cs"?"coto":name;
+  if(!Object.hasOwn(SHELLS,profile)) return false;
+  openTerminal(profile as MiniOSState["shell"]);
+  return true;
+}
+async function runDialog(){
+  const r = await dialog({ title:"Run", msgIcon:ICONS.run,
+    message:`Type a command, a bookmark name or an address, and ${activeTheme.shortName} will open it.`,
+    fields:[{key:"cmd",label:"Open:",value:""}] });
+  if(!r || !r.cmd.trim()) return;
+  const v = r.cmd.trim();
+  const n = resolve(v, state.fs);
+  if(n) return openNode(n);
+  if(launchShell(v)) return;
+  if(looksLikeUrl(v)) return go(v);
+  const S = openTerminal();
+  try{ await runCommand(S,v); }catch(e){ S.text(String(e),"err"); }
+  S.refreshPrompt();
+}
+
+/* The search bar is the address bar here; with it hidden, Run… does the same job. */
+function focusOmni(){
+  if(!state.showOmni){ void runDialog(); return; }
+  const query = $<HTMLInputElement>("#q");
+  query.focus(); query.select();
+}
+
 function buildStart(){
   const list = $("#startlist"); list.innerHTML = "";
   const mkItem = (label: string, icon: string, action?: (() => unknown) | null, sub?: ((menu: HTMLDivElement) => void) | null) => {
@@ -3592,10 +4090,11 @@ function buildStart(){
     return d;
   };
   list.appendChild(mkItem(activeTheme.menu.applications, ICONS.computer, null, s => {
-    ([['Terminal — PowerShell', ICONS.terminal, ()=>openTerminal("powershell")],
+    ([["MS-DOS Prompt", ICONS.terminal, ()=>openTerminal("dos")],
+     ['Terminal — PowerShell', ICONS.terminal, ()=>openTerminal("powershell")],
      ["Terminal — Bash", ICONS.bash, ()=>openTerminal("bash")],
      ["Terminal — Zsh", ICONS.zsh, ()=>openTerminal("zsh")],
-     ["Coto Shell (CS) — Bash + PowerShell", ICONS.cotosh, ()=>openTerminal("coto")],
+     ["Coto Shell (CS)", ICONS.cotosh, ()=>openTerminal("coto")],
      ["Notepad", ICONS.notepad, ()=>openNotepad("welcome")],
      ["MiniEditor", ICONS.npp, ()=>openMiniEditor()],
      ["Coto Standard Library — MiniEditor", ICONS.coto, ()=>openMiniEditor({coto:true,guide:true})],
@@ -3616,20 +4115,11 @@ function buildStart(){
     });
   }));
   list.appendChild(mkItem(activeTheme.menu.settings, ICONS.settings, ()=>openSettings()));
-  list.appendChild(mkItem("Find…", ICONS.find, ()=>{ const query = $<HTMLInputElement>("#q"); query.focus(); query.select(); }));
+  list.appendChild(mkItem("Find…", ICONS.find, ()=>browserView("find")));
+  list.appendChild(mkItem("MiniOS Today",ICONS.computer,showToday));
+  list.appendChild(mkItem("Restart MiniOS…",ICONS.run,restartMiniOS));
   list.appendChild(mkItem("Help", ICONS.help, ()=>openHelp()));
-  list.appendChild(mkItem("Run…", ICONS.run, async ()=>{
-    const r = await dialog({ title:"Run", msgIcon:ICONS.run,
-      message:`Type a command, a bookmark name or an address, and ${activeTheme.shortName} will open it.`,
-      fields:[{key:"cmd",label:"Open:",value:""}] });
-    if(!r || !r.cmd.trim()) return;
-    const v = r.cmd.trim();
-    if(looksLikeUrl(v)) return go(v);
-    const n = resolve(v, state.fs);
-    if(n) return openNode(n);
-    const S = openTerminal();
-    setTimeout(()=>{ S.out(''); runCommand(S, v); S.refreshPrompt(); }, 60);
-  }));
+  list.appendChild(mkItem("Run…", ICONS.run, ()=>{ void runDialog(); }));
   list.appendChild(el("div","mdiv"));
   list.appendChild(mkItem(activeTheme.menu.shutdown, ICONS.shutdown, async ()=>{
     if(await ask(`Are you sure you want to shut down ${activeTheme.shortName}?`,activeTheme.menu.shutdown.replace("…",""))){
@@ -3638,14 +4128,63 @@ function buildStart(){
     }
   }));
 }
+function openLauncherMenu(){
+  const m = $("#startmenu");
+  buildStart();
+  m.classList.add("open");
+  m.style.zIndex = String(++zTop);
+  $("#start").classList.add("pressed");
+}
 $("#start").onclick = e => {
   e.stopPropagation();
   playSystemSound("click");
-  const m = $("#startmenu");
-  const open = m.classList.toggle("open");
-  $("#start").classList.toggle("pressed", open);
-  if(open){ buildStart(); m.style.zIndex = String(++zTop); }
+  if($("#startmenu").classList.contains("open")){ hideMenus(); return; }
+  openLauncherMenu();
 };
+
+/* The OS/Coto menu bar. Each title opens the same actions the rest of the
+   desktop offers, so the bar is a second route rather than a second system. */
+function cotoMenuEntries(name: CotoMenuName): CotoMenuEntry[] {
+  if(name === "file") return [
+    ...newItemsMenu(state.fs),
+    "-",
+    { label:"Open File Manager", action:()=>openExplorer(state.fs) },
+    { label:"Open Terminal", action:()=>openTerminal() },
+    "-",
+    { label:"Run…", action:()=>{ void runDialog(); } }
+  ];
+  if(name === "edit") return [
+    { label:"Scratch Pad", action:()=>openNotepad("welcome") },
+    { label:"Text Editor", action:()=>openMiniEditor() },
+    "-",
+    { label:"Find…", action:()=>browserView("find") },
+    { label:"Line up objects", action:()=>{ state.iconPos = {}; save(); renderIcons(); } }
+  ];
+  if(name === "view") return [
+    { label:state.showOmni ? "Hide search bar" : "Show search bar", action:()=>{ state.showOmni = !state.showOmni; save(); applyChrome(); renderIcons(); } },
+    { label:todayVisible ? "Hide MiniOS Today" : "Show MiniOS Today", action:()=>{ todayVisible=!todayVisible; applyChrome(); } },
+    { label:state.crtEffect !== false ? "Turn CRT effect off" : "Turn CRT effect on", action:()=>{ state.crtEffect = state.crtEffect === false; save(); applyChrome(); } },
+    "-",
+    { label:"Desktop style…", action:()=>openSettings() }
+  ];
+  if(name === "go"){
+    const entries: CotoMenuEntry[] = [{ label:activeTheme.computerName, action:()=>openExplorer(state.fs) }, "-"];
+    const kids = state.fs.children || [];
+    if(!kids.length) entries.push({ label:"(no objects yet)", disabled:true });
+    kids.forEach(n => entries.push({ label:n.name, action:()=>openNode(n) }));
+    return entries;
+  }
+  if(name === "help") return [
+    { label:"Read Me", action:()=>openHelp() },
+    { label:"Coto Guide", action:()=>openMiniEditor({coto:true,guide:true}) },
+    "-",
+    { label:"Terminal help", action:()=>{
+        const S = openTerminal();
+        setTimeout(()=>{ S.out(''); runCommand(S, "help"); S.refreshPrompt(); }, 60);
+      }}
+  ];
+  return [];
+}
 $("#shutdown").onclick = () => { playSystemSound("open"); $("#shutdown").classList.remove("open"); };
 
 /* ============================================================
@@ -3656,6 +4195,7 @@ $("#omniform").addEventListener("submit", e => {
   const query = $<HTMLInputElement>("#q");
   const v = query.value.trim();
   if(!v) return;
+  if(state.appearance==="win95" && launchShell(v)){query.value="";return;}
   if(looksLikeUrl(v)) return go(v);
   const n = resolve(v, state.fs);
   if(n){ openNode(n); query.value = ""; return; }
@@ -3670,7 +4210,7 @@ const TODAY_TIPS = [
   "Right-click the desktop to add a folder or shortcut.",
   "Use Ctrl+E to open My Computer from anywhere.",
   "Your Scratch Pad is saved automatically in this browser.",
-  "Click the shell badge by the clock to change terminals."
+  "Choose a default terminal in Settings or Control Panels."
 ];
 const TIPS_PER_DAY = 3;
 const WEEKDAY_STATUS = [
@@ -3722,7 +4262,17 @@ function updateToday(d){
   }));
 }
 
-$("#today-close").onclick = () => { state.showToday = false; save(); applyChrome(); };
+function showToday(){todayVisible=true;applyChrome();}
+$("#today-close").onclick = () => { todayVisible=false; applyChrome(); };
+$("#resume").onclick=browserAction(resumeTab);
+$("#reopen").onclick=browserAction(reopenTab);
+$("#find").onclick=()=>browserView("find",$<HTMLInputElement>("#q").value);
+$("#today-start").onchange=()=>{
+  state.showToday=$<HTMLInputElement>("#today-start").checked;
+  const setting=document.querySelector<HTMLInputElement>("#startup-setting");
+  if(setting) setting.checked=state.showToday;
+  save();
+};
 $("#today-daily").onclick = () => {
   const daily = findChild(state.fs,"Daily");
   openExplorer(isFolder(daily) ? daily : state.fs);
@@ -3733,6 +4283,7 @@ const CLOCK_MINUTE_MS = 60_000;
 type ClockFormats = {
   time:Intl.DateTimeFormat;
   date:Intl.DateTimeFormat;
+  dateLong:Intl.DateTimeFormat;
   label:Intl.DateTimeFormat;
   calendarParts:Intl.DateTimeFormat;
 };
@@ -3760,6 +4311,7 @@ function getClockFormats(): ClockFormats {
   clockFormats = {
     time:new Intl.DateTimeFormat(undefined,{...zoneOptions,hour:"numeric",minute:"2-digit",hourCycle}),
     date:new Intl.DateTimeFormat(undefined,{...zoneOptions,month:"numeric",day:"numeric",year:"2-digit"}),
+    dateLong:new Intl.DateTimeFormat(undefined,{...zoneOptions,weekday:"long",month:"long",day:"numeric",year:"numeric"}),
     label:new Intl.DateTimeFormat(undefined,{...zoneOptions,weekday:"long",month:"long",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",hourCycle,timeZoneName:"short"}),
     calendarParts:new Intl.DateTimeFormat("en-US",{...zoneOptions,year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",hourCycle:"h23"})
   };
@@ -3787,8 +4339,15 @@ function clock(){
   dateElement.textContent = formats.date.format(d);
   clockElement.title = label;
   dateElement.title = label;
+  $("#tray-time").title=label;
   $("#tray-time").setAttribute("aria-label", label);
   updateToday(calendarDateForClock(d));
+  cotoShell?.setClock({
+    time: clockElement.textContent,
+    /* FRIDAY, AUGUST 20 2026 — the panel drops the comma before the year */
+    date: formats.dateLong.format(d).replace(/,\s*(\d{4})$/, " $1").toUpperCase(),
+    label
+  });
 }
 
 function scheduleClock(){
@@ -3850,7 +4409,10 @@ function applyChrome(){
   $("#shellbadge").textContent = SHELLS[state.shell].short;
   $("#shellbadge").title = "Default shell: " + SHELLS[state.shell].label;
   $("#omni").style.display = state.showOmni ? "" : "none";
-  $("#today").style.display = state.showToday ? "" : "none";
+  syncMacMenu();
+  $<HTMLInputElement>("#today-start").checked=state.showToday;
+  $("#today").style.display = todayVisible ? "" : "none";
+  $("#omni .omni-title span").textContent=state.appearance==="win95"?"Run":"Go somewhere…";
   const activeEngine = ENGINES[state.engine] || ENGINES.duckduckgo;
   $("#engine-label").textContent = "Search powered by " + activeEngine.name;
   const startButton = $<HTMLButtonElement>("#start");
@@ -3864,7 +4426,9 @@ function applyChrome(){
   si.style.display = "";
   si.onerror = () => { si.style.display = "none"; };   // artwork missing: keep the button usable
   const shutdownMessage = document.querySelector<HTMLElement>("#shutdown-message");
-  if(shutdownMessage) shutdownMessage.textContent = state.appearance === "macos9" ? "Your Macintosh is now ready to shut down." : "It’s now safe to turn off your computer.";
+  if(shutdownMessage) shutdownMessage.textContent = activeTheme.shutdownMessage;
+  cotoShell?.setActive(state.appearance === "oscoto");
+  cotoShell?.refresh();
   applyWallpaper();
 }
 function refreshWindowIcons(){
@@ -3887,14 +4451,15 @@ function refreshAll(){
   renderIcons();
   explorers.forEach(x => x.render());
 }
-$("#shellbadge").onclick = () => {
-  const order: MiniOSState["shell"][] = ["powershell","bash","zsh","coto"];
+function cycleShell(){
+  const order: MiniOSState["shell"][] = ["dos","powershell","bash","zsh","coto"];
   state.shell = order[(order.indexOf(state.shell)+1) % order.length];
   save(); applyChrome(); renderIcons();
-};
+}
+$("#shellbadge").onclick = cycleShell;
 
 document.addEventListener("keydown", e => {
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  const typing = (document.activeElement as HTMLElement).isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
   if(e.key === "Escape"){ hideMenus(); return; }
   if(e.ctrlKey && e.key === "`"){ e.preventDefault(); openTerminal(); return; }
   if(e.ctrlKey && (e.key === "k" || e.key === "K")){ e.preventDefault(); const query = $<HTMLInputElement>("#q"); query.focus(); query.select(); return; }
@@ -3917,19 +4482,116 @@ window.addEventListener("resize", () => {
 /* ============================================================
    17. Boot
    ============================================================ */
-const BOOT = Date.now();
-applyChrome();
-renderIcons();
-save();
-try{
-  if(!(await stateStore.hasSeenOnboarding())){
-    await stateStore.markOnboardingSeen();
-    setTimeout(openHelp, 250);
+async function openingIntro(){
+  if(!AS_EXT || !state.intro || document.hidden) return;
+  if(performance.getEntriesByType("navigation").some((n:PerformanceNavigationTiming)=>n.type==="reload")) return;
+  const first=await chrome.runtime.sendMessage("opening").catch(()=>false);
+  if(!first || document.hidden || navigator.userActivation?.hasBeenActive) return;
+  showIntro(true);
+}
+function showIntro(sound:boolean){
+  if(document.querySelector(".startup")) return;
+  const splash=el("div","startup");
+  const card=el("div","startup-card");
+  const logo=el("img");
+  logo.src=state.appearance==="win95"?LOGO:ICONS.computer;
+  card.append(logo,el("strong",null,activeTheme.shortName),el("div","startup-progress"),el("span",null,"Starting up…"));
+  splash.append(card,el("small",null,"Click or press any key to skip"));
+  document.body.append(splash);
+  const skip=(e?:Event)=>{
+    e?.preventDefault(); e?.stopImmediatePropagation();
+    splash.remove();
+    document.removeEventListener("keydown",skip,true);
+    document.removeEventListener("visibilitychange",skip);
+  };
+  splash.onclick=skip;
+  document.addEventListener("keydown",skip,true);
+  document.addEventListener("visibilitychange",skip);
+  setTimeout(()=>splash.classList.add("ready"),1050);
+  setTimeout(skip,1450);
+  if(sound && state.soundEnabled && state.soundVolume>0){
+    const context=ensureSoundContext();
+    if(context?.state==="running") renderSystemSound(context,"startup");
+    else if(context){
+      // Never queue a suspended jingle for the next user interaction.
+      const until=performance.now()+200;
+      const play=()=>{
+        if(!navigator.userActivation?.hasBeenActive && context.state==="running" && splash.isConnected && !document.hidden && performance.now()<until)
+          renderSystemSound(context,"startup");
+        context.removeEventListener("statechange",play);
+      };
+      context.addEventListener("statechange",play);
+      setTimeout(()=>context.removeEventListener("statechange",play),200);
+    }
   }
-}catch(e){ /* storage blocked (private mode / file restrictions) — carry on */ }
+}
+function restartMiniOS(){
+  hideMenus();
+  wins.slice().forEach(w=>w.close());
+  todayVisible=state.showToday;
+  applyChrome(); refreshAll();
+  showIntro(false);
+}
 
+const BOOT = Date.now();
+cotoShell = createCotoShell({
+  windows: () => wins,
+  activeWindow: () => active,
+  focus: w => focusWin(w),
+  appIcon: app => {
+    if(app === "files") return ICONS.folderOpen;
+    if(app === "web") return ICONS.link;
+    if(app === "notes") return ICONS.notepad;
+    if(app === "terminal") return shellIcon();
+    if(app === "editor") return ICONS.npp;
+    return ICONS.settings;
+  },
+  launch: app => {
+    if(app === "files") return openExplorer(state.fs);
+    if(app === "web") return focusOmni();
+    if(app === "notes") return openNotepad("welcome");
+    if(app === "terminal"){ openTerminal(); return; }
+    if(app === "editor") return openMiniEditor();
+    openSettings();
+  },
+  menuEntries: cotoMenuEntries,
+  showMenu: (x, y, entries) => menu(x, y, entries),
+  hideMenus,
+  openLauncher: openLauncherMenu,
+  /* "Drivers" for a shell like this one: the command modules the terminal loaded. */
+  moduleCount: () => Object.keys(COMMANDS).filter(name => !COMMANDS[name].alias).length,
+  shellBadge: () => ({ short:SHELLS[state.shell].short, title:"Default shell: " + SHELLS[state.shell].label }),
+  cycleShell,
+  soundEnabled: () => state.soundEnabled !== false,
+  toggleSound: () => {
+    state.soundEnabled = state.soundEnabled === false;
+    save();
+    if(state.soundEnabled) playSystemSound("notify");
+  },
+  click: () => playSystemSound("click"),
+  relayout: () => {
+    renderIcons();
+    /* the desk changed shape under them, so anything maximised re-fits */
+    wins.forEach(w => {
+      if(!w.max) return;
+      Object.assign(w.node.style, { left:"0px", top:"0px", width:desktop.clientWidth+"px", height:desktop.clientHeight+"px" });
+      if(w.onResize) w.onResize();
+    });
+  },
+  startedAt: BOOT,
+  release: COTO_RELEASE
+});
+applyChrome();
+clock();
+renderIcons();
+void openingIntro();
+
+// A passive new tab must never write its stale snapshot over another tab.
 document.addEventListener("visibilitychange", () => {
-  if(document.visibilityState === "hidden") void stateStore.save(state);
+  if(document.hidden && saveTimer!==null){
+    clearTimeout(saveTimer); saveTimer=null;
+    void stateStore.save(state);
+  }
 });
 }
 

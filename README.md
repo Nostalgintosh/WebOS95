@@ -2,18 +2,19 @@
 
 [![BRIEF: Proprietary-Safe](https://img.shields.io/badge/BRIEF-Proprietary--Safe%20%28No%20Source%20Disclosure%29-2EA44F?style=flat-square)](./BRIEF.md)
 
-MiniOS Classic is a lightweight, local-first new-tab desktop with two switchable personalities:
+MiniOS Classic is a lightweight, local-first new-tab desktop with three switchable personalities:
 
 - **MiniOS 95** — Windows 95 chrome, taskbar, icons, and wallpaper presets.
 - **MiniOS 9** — Mac OS 9 Platinum chrome, menu bar, icons, and wallpaper presets.
+- **MiniOS/Coto** — OS/Coto: the flat workplace shell of OS/2 with the decoration removed, and a single root in place of drive letters.
 
-Both styles use the same folders, bookmarks, notes, editor document, terminal, and settings. Switching the appearance never creates a second copy of the user's data.
+Every style uses the same folders, bookmarks, notes, editor document, terminal, and settings. Switching the appearance never creates a second copy of the user's data.
 
 ## Technology
 
 - TypeScript compiled to one local JavaScript bundle
 - Native DOM and browser APIs; no UI framework or runtime dependency
-- CSS theme profiles selected with `data-os="win95"` or `data-os="macos9"`
+- CSS theme profiles selected with `data-os="win95"`, `data-os="macos9"`, or `data-os="oscoto"`
 - `chrome.storage.local` in extension mode, with migration from the original `localStorage` state
 - `localStorage` fallback when opening `index.html` as a loose file
 
@@ -40,11 +41,13 @@ npm run build:watch
 | Path | Purpose |
 |---|---|
 | `src/types.ts` | Shared state, filesystem, icon, and theme types |
-| `src/themes.ts` | Windows 95 and Mac OS 9 profiles, labels, icons, and presets |
+| `src/themes.ts` | Windows 95, Mac OS 9, and OS/Coto profiles, labels, icons, and presets |
+| `src/cotoshell.ts` | The OS/Coto chrome: status strip, menu bar, workspaces, and dock |
+| `src/coto.ts` | The MiniOS hosted Coto syntax/runtime subset and bundled examples |
 | `src/storage.ts` | Asynchronous extension storage and legacy migration |
 | `src/dom.ts` | Typed native-DOM helpers |
 | `src/main.ts` | Window manager, apps, terminal, settings, and boot flow |
-| `themes.css` | Shared component additions and Mac OS 9 Platinum overrides |
+| `themes.css` | Shared component additions, Mac OS 9 Platinum and OS/Coto flat overrides |
 | `index.html` | Static shell and Windows 95 baseline styles |
 | `web95.js` | Generated browser bundle; do not edit by hand |
 
@@ -55,7 +58,93 @@ Open **Settings / Control Panels → Desktop style**, or use the terminal:
 ```text
 theme win95
 theme macos9
+theme oscoto
 ```
+
+## New tabs and browser integration
+
+The default Windows 95 desktop uses Classic Teal and MS-DOS Prompt. Existing settings are retained. Open **Settings** or **Control Panels** to change the wallpaper, intro, default shell, or optional browser access. On Mac OS 9 the Apple menu opens Control Panels and Applications. The upper-right menu switches windows.
+
+- **Windows & Tabs** uses optional `tabs` access. Double-click a row in My Computer or Macintosh HD to switch, or use `tabs` and `switch <ID>` in Coto Shell. Today can resume the most recently accessed other tab in this window.
+- **Browser Bookmarks** reads the live browser tree with the optional `bookmarks` permission. Import uses the same permission and creates a separate local copy. Live browsing never modifies the tree.
+- **Recently Closed** uses optional `sessions` access to reopen the last closed tab. You can revoke each permission in the same settings panel.
+- **Find** filters local bookmarks and permitted browser results. Press Search Web to send the query to the selected engine.
+
+The service worker in `startup.js` keeps a short-lived opening tab ID in memory. Only that tab can start the intro. Click or press a key to skip. Audio depends on immediate playback availability. Restart MiniOS closes MiniOS windows and previews the intro silently. Today’s close box dismisses it for this desktop. Show at startup sets the preference for future tabs.
+
+## Shell profiles
+
+Run `shell dos`, `shell powershell`, `shell bash`, `shell zsh`, or `shell coto`. These profiles work with MiniOS objects. They do not execute native commands. Use `dir` in DOS or `Get-ChildItem` in PowerShell.
+
+Coto Shell (CS) adapts the local mdgs prompt and editor. Try `list |> filter type eq folder |> count`, `guide`, `check`, or `run`. Right Arrow at the end accepts a local suggestion. Enter submits only the current buffer. Up and Down recall session history. Ctrl+C cancels and Ctrl+L clears output.
+
+The status row shows a browser-side tier hint, the object pipeline, Cmd activity, Ctx, the last command duration and session time. Unknown totals and context show `--`. Tier hints are descriptive. There is no native mdgs execution, host filesystem access, Hermes telemetry, or model inference.
+
+Run `node --test tests/*.test.cjs` for the startup worker regression tests.
+
+## OS/Coto
+
+OS/Coto is the third style: OS/2 Warp's instincts with the decoration stripped out — square windows, one hairline
+border, solid fills, and a single root. Its shape follows the OS/Coto directory model:
+
+```text
+/
+├── System/     immutable OS core, replaced whole on update
+├── Software/   self-contained application bundles
+├── Users/      isolated profiles, per-app data sandboxes
+├── Drives/     named hardware mounts, never a drive letter
+└── Config/     plain-text global settings
+```
+
+No registry, no `C:\`, no `/etc` or `/var`, and no application scattered across `/usr/bin`, `/lib`, and `/share`.
+The style follows the same rule in the interface: folder windows address paths as `/Daily`, and items are named as
+Workplace Shell objects.
+
+Instead of a taskbar it runs a workstation shell, built by `src/cotoshell.ts`:
+
+- A **status strip** of panels — MAIN, DRIVERS, SYSTEMS, NETWORK — over a large clock. Every reading is live: uptime
+  since the desktop came up, the terminal's loaded command modules, the machine's own memory and cores, and the
+  link state and speed the browser reports.
+- A **menu bar** carrying the OS/Coto mark, which opens the launcher, then File, Edit, View, Go, Windows, and Help.
+- **Nine workspaces** at the right of that bar. Each window belongs to the workspace it opened on; a number with a
+  mark under it is holding windows, and the Windows menu lists whatever is on the current one.
+- A **launch dock** across the foot of the screen: File Manager, Web Browser, Notes, Terminal, Text Editor, and
+  Control Panel, each with a lamp that lights while the app is running. A dock click restores that app before it
+  opens a second copy. Beside it are the active-task readout, the shell badge, the CAPS / NUM / SCRL lamps, and the
+  system-sound switch.
+- Maximise a window and the strip folds down to the mark and the menu bar, and the dock steps out of the way.
+
+Type `layout` in any terminal for the tree, or `layout objects`, `layout vm`, `layout runtime`, `layout fs`, and
+`layout all` for the design notes tracing each idea back to OS/2 Warp 4. Those notes describe the OS/Coto concept;
+the desktop itself only borrows its look.
+
+## Coto Ecosystem
+
+MiniEditor and Coto Shell now teach and execute the current browser-safe part of
+Coto v0. The primary example uses the new Markdown-first data contract:
+
+```coto
+# Struct: MiniOS_Session
+- string system = "MiniOS/Coto"
+- bool ready = FIRE
+---
+func int main() {
+    display(MiniOS_Session.system .. " ready: " .. MiniOS_Session.ready .. "\\n");
+    return 0;
+}
+```
+
+The integrated subset understands Markdown headings and typed fields, the
+`---` execution handoff, qualified field reads and assignments, and the
+Spanglish-Latin aliases `entero`, `texto`, `vacuo`, `functio`,
+`retornar`, `imprimir`, `IDENTIFICACION`, `DATUM`, and
+`PROCEDIMIENTO`. Load the examples with `coto sample hello`, `coto sample data`,
+or `coto sample spanglish`; use `check` before `run`.
+
+This remains a local browser-hosted learning subsystem. The reference compiler's
+float/`simmer` path and checked x86_64 ELF kernel image are separate native
+subsets. A UEFI loader and boot are still unverified, and `makefirst`,
+source-level `COPY`, and `.vmcoto` containment remain roadmap concepts.
 
 See [INSTALL.md](INSTALL.md) for extension installation and backup details.
 

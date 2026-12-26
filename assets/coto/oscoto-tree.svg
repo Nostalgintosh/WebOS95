@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Segoe UI, Helvetica Neue, Helvetica, Arial, sans-serif">
+  <!-- OS/Coto: the unified single-root tree, drawn on the desktop it describes.
+       Transparent background so the desktop colour shows through. -->
+  <g fill="none" stroke="#33506b" stroke-width="2">
+    <path d="M640 214v58M180 272h920M180 272v46M410 272v46M640 272v46M870 272v46M1100 272v46"/>
+  </g>
+
+  <g text-anchor="middle">
+    <rect x="556" y="150" width="168" height="64" fill="#12395f" stroke="#2ba39a" stroke-width="2"/>
+    <text x="640" y="192" font-size="34" font-weight="600" fill="#eaf1f7">/</text>
+    <text x="640" y="118" font-size="20" letter-spacing="7" fill="#6e91b0">OS / COTO</text>
+
+    <g font-size="21" font-weight="600" fill="#cfe0ee">
+      <rect x="80" y="318" width="200" height="58" fill="#1e2f3d" stroke="#3a5b78" stroke-width="2"/>
+      <text x="180" y="356">/System</text>
+      <rect x="310" y="318" width="200" height="58" fill="#1e2f3d" stroke="#3a5b78" stroke-width="2"/>
+      <text x="410" y="356">/Software</text>
+      <rect x="540" y="318" width="200" height="58" fill="#1e2f3d" stroke="#3a5b78" stroke-width="2"/>
+      <text x="640" y="356">/Users</text>
+      <rect x="770" y="318" width="200" height="58" fill="#1e2f3d" stroke="#3a5b78" stroke-width="2"/>
+      <text x="870" y="356">/Drives</text>
+      <rect x="1000" y="318" width="200" height="58" fill="#1e2f3d" stroke="#3a5b78" stroke-width="2"/>
+      <text x="1100" y="356">/Config</text>
+    </g>
+
+    <g font-size="16" fill="#7ea3c1">
+      <text x="180" y="404">immutable core</text>
+      <text x="410" y="404">self-contained bundles</text>
+      <text x="640" y="404">sandboxed profiles</text>
+      <text x="870" y="404">named mounts</text>
+      <text x="1100" y="404">plain-text settings</text>
+    </g>
+
+    <g font-size="15" letter-spacing="3" fill="#5b7d9b">
+      <text x="640" y="470">NO REGISTRY · NO DRIVE LETTERS · NO /etc /var /sbin</text>
+    </g>
+  </g>
+</svg>

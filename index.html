@@ -256,13 +256,6 @@ select{padding:1px}
 .term.ps{background:#012456;color:#f2f2f2}
 .term.bash{background:#0c0c0c;color:#cfcfcf}
 .term.zsh{background:#151515;color:#e6e6e6}
-.term.coto-shell{
-  color:#f4f0ff;background:
-    radial-gradient(circle at 85% 8%,rgba(126,96,239,.24),transparent 34%),
-    linear-gradient(145deg,#171225,#21193a 58%,#15111f);
-}
-.term.coto-shell .scroll{scrollbar-color:#564686 #1b152b}
-.term.coto-shell input.cmd{caret-color:#82e6bc}
 .term .line{white-space:pre-wrap}
 .term .err{color:#ff5f56}
 .term .warn{color:#ffd866}
@@ -274,12 +267,6 @@ select{padding:1px}
 .term .p1{color:#78dc52;font-weight:bold}
 .term .p2{color:#5fc8ff;font-weight:bold}
 .term .p3{color:#ff7ad9}
-.term .inputline{display:flex;align-items:baseline;padding:0 8px 8px;font-family:var(--mono);font-size:13px}
-.term .inputline .prompt{white-space:pre}
-.term input.cmd{
-  flex:1;background:transparent;border:0;box-shadow:none;padding:0 0 0 2px;
-  font-family:var(--mono);font-size:13px;color:inherit;caret-color:currentColor;
-}
 /* ---------- notepad ---------- */
 .note{
   flex:1;min-height:0;resize:none;font-family:var(--mono);font-size:12px;
@@ -504,7 +491,6 @@ body.crt-on #desktop,body.crt-on #taskbar{filter:saturate(1.04) contrast(1.025)}
 }
 ::-webkit-scrollbar-corner{background:#dfdfdf}
 @media (max-width:720px){
-  #today{display:none!important}
   #omni{bottom:5px;width:94vw}
   #omni .omni-status{display:none}
   .icon{width:70px}
@@ -552,6 +538,11 @@ body.crt-on #desktop,body.crt-on #taskbar{filter:saturate(1.04) contrast(1.025)}
         <button type="button" id="today-daily">Open Daily</button>
         <button type="button" id="today-note">Scratch Pad</button>
       </div>
+      <div class="today-actions">
+        <button id="resume">Resume tab</button>
+        <button id="reopen">Reopen closed</button>
+      </div>
+      <label class="startup-option"><input type="checkbox" id="today-start"> Show at startup</label>
       <div class="today-tip">
         <b>Did you know?</b>
         <ul id="today-tips">
@@ -564,11 +555,12 @@ body.crt-on #desktop,body.crt-on #taskbar{filter:saturate(1.04) contrast(1.025)}
   </aside>
 
   <div id="omni" class="out" role="search">
-    <div class="omni-title"><span>Go somewhere…</span><span class="online">ONLINE</span></div>
+    <div class="omni-title"><span>Run</span><span class="online">ONLINE</span></div>
     <form id="omniform" autocomplete="off">
       <span class="web-glyph" aria-hidden="true">WWW</span>
       <label class="sr-only" for="q">Search the web or enter an address</label>
       <input type="text" id="q" placeholder="Search the Web or type an address" spellcheck="false">
+      <button id="find" type="button">Find…</button>
       <button type="submit">Go</button>
       <button type="button" id="omniterm" title="Open a terminal">&gt;_</button>
     </form>
@@ -579,12 +571,14 @@ body.crt-on #desktop,body.crt-on #taskbar{filter:saturate(1.04) contrast(1.025)}
 <div id="taskbar">
   <button id="start" class="out"><img alt=""><span>Start</span></button>
   <div class="sep" style="width:2px;height:22px;border-left:1px solid var(--face-dark);border-right:1px solid var(--white)"></div>
+  <nav id="mac-menu"></nav>
   <div id="tasks"></div>
   <div id="tray">
     <span id="tray-net" role="img" aria-label="Internet connection ready" title="Internet connection ready"></span>
     <span class="shellbadge" id="shellbadge">PS</span>
     <span id="tray-time"><span id="clock">--:--</span><span id="tray-date">---</span></span>
   </div>
+  <button id="mac-switch" aria-label="Switch application"></button>
 </div>
 
 <div id="startmenu" class="out">

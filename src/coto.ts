@@ -12,7 +12,6 @@ export interface CotoCompileResult {
   ok: boolean;
   programId: string;
   output: string;
-  priorityEvents: string[];
   returnCode: number;
   diagnostics: CotoDiagnostic[];
   instructions: number;
@@ -29,66 +28,67 @@ export interface CotoModulePreview {
 }
 
 export const COTO_TARGETS = [
-  ["macos-arm64", "Mach-O / AAPCS64"],
-  ["macos-x86_64", "Mach-O / System V"],
-  ["linux-x86_64", "ELF64 / Linux syscalls"],
-  ["unix-x86_64", "ELF64 / BSD syscalls"],
-  ["windows-x64", "COFF / Microsoft x64"],
-  ["windows-arm64", "COFF / AAPCS64"],
-  ["x86_64-uefi", "freestanding OS/Coto payload"],
-  ["VM/Coto 1.1 + 2.0", "verified portable modules"]
+  ["hosted-v0", "local C11 tree-walking interpreter"],
+  ["macos-arm64", "constrained float / simmer Mach-O assembly subset"],
+  ["x86_64-uefi", "checked ELF64 kernel image; loader and boot unverified"]
 ] as const;
 
 export const COTO_SAMPLES = {
   hello: {
     name: "HOLA-MINIOS.coto",
     label: "Hello, MiniOS",
-    source: `            IDENTIFICATION DIVISION.
-            PROGRAM-ID.              HOLA-MINIOS.
+    source: `# Struct: MiniOS_Session
+- string system = "MiniOS/Coto"
+- int ideas = 3
+- bool ready = FIRE
 
-            REMARKS.
-            A SMALL HOSTED COTO SAMPLE FOR THE MINIOS SUBSYSTEM.
+---
 
-            PROCEDURE DIVISION.
-           func int main() {
-               string system = "MiniOS";
-               int ideas = 3;
-               bool ready = FIRE;
-               display("Hola from Coto on " .. system .. "!\\n");
-               display("Ideas connected: " .. ideas .. "\\n");
-               display("Ready: " .. ready .. "\\n");
-               return 0;
-           }
+func int main() {
+    display("Hola from " .. MiniOS_Session.system .. "!\\n");
+    display("Ideas connected: " .. MiniOS_Session.ideas .. "\\n");
+    display("Ready: " .. MiniOS_Session.ready .. "\\n");
+    return 0;
+}
 `
   },
-  kitchen: {
-    name: "KITCHEN-BOOLEAN.coto",
-    label: "FIRE / HOLD",
-    source: `/*          IDENTIFICATION DIVISION.
-            PROGRAM-ID.              KITCHEN-BOOLEAN.
+  data: {
+    name: "ORDER-TICKET.coto",
+    label: "Markdown data card",
+    source: `# Struct: Order_Ticket
+## Customer_Info
+- texto name = "Ada"
+- entero table_number = 7
+## Order_Details
+- entero item_id = 42
+- bool ready = FIRE
 
-            PROCEDURE DIVISION. */
+---
 
-           func int main() {
-               bool ticket_ready = FIRE;
-               bool ticket_waiting = HOLD;
-               display("Ticket ready: " .. ticket_ready .. "\\n");
-               display("Ticket waiting: " .. ticket_waiting .. "\\n");
-               return 0;
-           }
+functio entero main() {
+    imprimir("Ticket: " .. Order_Ticket.Customer_Info.name .. "\\n");
+    imprimir("Table: " .. Order_Ticket.Customer_Info.table_number .. "\\n");
+    imprimir("Item: " .. Order_Ticket.Order_Details.item_id .. "\\n");
+    imprimir("Ready: " .. Order_Ticket.Order_Details.ready .. "\\n");
+    retornar 0;
+}
 `
   },
-  vm: {
-    name: "VMCOTO-PREVIEW.coto",
-    label: "VM/Coto event",
-    source: `            IDENTIFICATION DIVISION.
-            PROGRAM-ID.              VMCOTO-PREVIEW.
+  spanglish: {
+    name: "SPANGLISH-MINIOS.coto",
+    label: "Spanglish-Latin",
+    source: `           IDENTIFICACION DIVISION.
+           PROGRAM-ID. SPANGLISH-MINIOS.
 
-            PROCEDURE DIVISION.
-           func int main() {
-               display("VM/Coto module verified\\n");
-               makefirst("priority.dispatch demo");
-               return 0;
+           DATUM DIVISION.
+           PROCEDIMIENTO DIVISION.
+
+           FUNCTIO main() -> VACUO {
+               TEXTO status_alerta = "Proceso Completo";
+               bool listo = FIRE;
+               IMPRIMIR(status_alerta .. "\\n");
+               IMPRIMIR("Listo: " .. listo .. "\\n");
+               RETORNAR;
            }
 `
   }
@@ -133,7 +133,16 @@ function tokenizeExpression(source: string): Token[] {
     if(/[A-Za-z_]/.test(ch)){
       const start = i++;
       while(i < source.length && /[A-Za-z0-9_]/.test(source[i])) i++;
-      tokens.push({ kind:"identifier", value:source.slice(start,i), position:start });
+      while(source[i] === "." && source[i+1] !== "." && /[A-Za-z_]/.test(source[i+1] || "")){
+        i += 2;
+        while(i < source.length && /[A-Za-z0-9_]/.test(source[i])) i++;
+      }
+      const value=source.slice(start,i);
+      tokens.push({
+        kind:/^(and|or|not)$/.test(value) ? "operator" : "identifier",
+        value,
+        position:start
+      });
       continue;
     }
     const pair = source.slice(i,i+2);
@@ -193,14 +202,14 @@ function evaluateExpression(source: string, variables: Map<string,{ type:string;
       return variable.value;
     }
     if(token.value === "("){
-      take("("); const value = concat(); take(")"); return value;
+      take("("); const value = logicalOr(); take(")"); return value;
     }
     throw new ExpressionError("expected a value", token.position);
   };
   const unary = (): CotoValue => {
     const token = peek();
     if(token.value === "-"){ take(); return -numeric(unary(),token); }
-    if(token.value === "!"){ take(); return !truthy(unary(),token); }
+    if(token.value === "!" || token.value === "not"){ take(); return !truthy(unary(),token); }
     return primary();
   };
   const multiply = (): CotoValue => {
@@ -220,10 +229,15 @@ function evaluateExpression(source: string, variables: Map<string,{ type:string;
     }
     return left;
   };
-  const compare = (): CotoValue => {
+  const concat = (): CotoValue => {
     let left = add();
+    while(peek().value === ".."){ take(); left = valueText(left) + valueText(add()); }
+    return left;
+  };
+  const compare = (): CotoValue => {
+    let left = concat();
     while(["<","<=",">",">="].includes(peek().value)){
-      const operator = take(); const right = numeric(add(),operator); const first = numeric(left,operator);
+      const operator = take(); const right = numeric(concat(),operator); const first = numeric(left,operator);
       left = operator.value === "<" ? first < right : operator.value === "<=" ? first <= right : operator.value === ">" ? first > right : first >= right;
     }
     return left;
@@ -237,21 +251,23 @@ function evaluateExpression(source: string, variables: Map<string,{ type:string;
   };
   const and = (): CotoValue => {
     let left = equality();
-    while(peek().value === "&&"){ const operator=take(); left = truthy(left,operator) && truthy(equality(),operator); }
+    while(peek().value === "&&" || peek().value === "and"){
+      const operator=take(); const right=equality();
+      left = truthy(left,operator) && truthy(right,operator);
+    }
     return left;
   };
   const or = (): CotoValue => {
     let left = and();
-    while(peek().value === "||"){ const operator=take(); left = truthy(left,operator) || truthy(and(),operator); }
+    while(peek().value === "||" || peek().value === "or"){
+      const operator=take(); const right=and();
+      left = truthy(left,operator) || truthy(right,operator);
+    }
     return left;
   };
-  const concat = (): CotoValue => {
-    let left = or();
-    while(peek().value === ".."){ take(); left = valueText(left) + valueText(or()); }
-    return left;
-  };
+  const logicalOr = (): CotoValue => or();
 
-  const result = concat();
+  const result = logicalOr();
   if(peek().kind !== "eof") throw new ExpressionError(`unexpected token '${peek().value}'`,peek().position);
   return result;
 }
@@ -273,6 +289,9 @@ function stripComments(source: string): string {
       out += "  "; i++; mode="line";
     }else if(ch === "/" && next === "*"){
       out += "  "; i++; mode="block";
+    }else if(ch === "-" && next === "-" && source[i+2] !== "-" &&
+             (i === 0 || /[\s;]/.test(source[i-1]))){
+      out += "  "; i++; mode="line";
     }else{
       out += ch;
       if(ch === '"' || ch === "'"){ mode="string"; quote=ch; }
@@ -318,58 +337,188 @@ function splitStatements(body:string,offset:number){
   return { statements, trailing:leading >= 0 ? { text:rest.trim(), index:offset+start+leading } : null };
 }
 
+type DiagnosticWriter = (
+  severity:CotoDiagnostic["severity"],
+  code:string,
+  message:string,
+  index:number
+) => void;
+
+function canonicalType(spelling:string):string {
+  if(/^(entero|ENTERO)$/.test(spelling)) return "int";
+  if(/^(texto|TEXTO)$/.test(spelling)) return "string";
+  if(/^(vacuo|VACUO)$/.test(spelling)) return "void";
+  return spelling.toLowerCase();
+}
+
+function defaultValue(type:string):CotoValue {
+  return type === "int" || type === "float" ? 0 : type === "string" ? "" : false;
+}
+
+function parseMarkdownData(
+  clean:string,
+  variables:Map<string,{ type:string; value:CotoValue }>,
+  addDiagnostic:DiagnosticWriter
+):{ source:string; rootName:string; active:boolean } {
+  const first=clean.search(/\S/);
+  if(first < 0 || clean[first] !== "#") return {source:clean,rootName:"",active:false};
+
+  const lines=clean.match(/.*(?:\n|$)/g)?.filter(line=>line.length) || [];
+  const headings:string[]=[];
+  let offset=0, previousLevel=0, handoff=-1, rootName="";
+
+  for(const rawLine of lines){
+    const line=rawLine.endsWith("\n") ? rawLine.slice(0,-1) : rawLine;
+    const trimmed=line.trim();
+    if(trimmed === "---"){
+      handoff=offset+rawLine.length;
+      break;
+    }
+    if(!trimmed){ offset += rawLine.length; continue; }
+
+    const heading=/^\s*(#{1,32})\s+(?:(?:Struct|STRUCT):\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(line);
+    if(heading){
+      const level=heading[1].length;
+      if(!rootName && level !== 1)
+        addDiagnostic("error","COTO1201","the first Markdown data heading must use one '#'",offset);
+      if(previousLevel && level > previousLevel+1)
+        addDiagnostic("error","COTO1202","Markdown data heading depth may increase by only one level",offset);
+      headings[level-1]=heading[2];
+      headings.length=level;
+      previousLevel=level;
+      if(!rootName) rootName=heading[2];
+      offset += rawLine.length;
+      continue;
+    }
+
+    const field=/^\s*-\s+(int|entero|ENTERO|float|string|texto|TEXTO|bool)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*(.+?))?\s*$/.exec(line);
+    if(field){
+      if(!headings.length){
+        addDiagnostic("error","COTO1203","a Markdown data field requires a heading",offset);
+        offset += rawLine.length;
+        continue;
+      }
+      const type=canonicalType(field[1]);
+      const name=[...headings,field[2]].join(".");
+      const expression=field[3];
+      if(type === "float"){
+        addDiagnostic("error","COTO1204","float data fields require the constrained macOS ARM64 backend; MiniOS cannot execute them",offset);
+        offset += rawLine.length;
+        continue;
+      }
+      try{
+        const value=expression == null ? defaultValue(type) : evaluateExpression(expression,variables);
+        const actual=typeof value === "number" ? "int" : typeof value === "string" ? "string" : "bool";
+        if(actual !== type) throw new ExpressionError("type mismatch: " + name + " expects " + type + ", received " + actual);
+        variables.set(name,{type,value});
+      }catch(error){
+        const issue=error instanceof ExpressionError ? error : new ExpressionError(String(error));
+        const expressionAt=expression == null ? 0 : Math.max(0,line.indexOf(expression));
+        addDiagnostic("error","COTO1205",issue.message,offset+expressionAt+issue.position);
+      }
+      offset += rawLine.length;
+      continue;
+    }
+
+    addDiagnostic("error","COTO1206","expected a Markdown heading, typed '-' field, or '---' execution handoff",offset);
+    offset += rawLine.length;
+  }
+
+  if(handoff < 0){
+    addDiagnostic("error","COTO1207","Markdown data card is missing its '---' execution handoff",Math.max(0,clean.length-1));
+    handoff=clean.length;
+  }
+  const masked=clean.slice(0,handoff).replace(/[^\n]/g," ")+clean.slice(handoff);
+  return {source:masked,rootName,active:true};
+}
+
 export function compileCoto(source:string):CotoCompileResult {
-  const clean=stripComments(source);
+  let clean=stripComments(source);
   const diagnostics:CotoDiagnostic[]=[];
   const variables=new Map<string,{ type:string; value:CotoValue }>();
   const addDiagnostic=(severity:CotoDiagnostic["severity"],code:string,message:string,index:number) => {
     diagnostics.push({ severity,code,message,...lineColumn(source,index) });
   };
-  const programId=clean.match(/PROGRAM-ID\.\s+([A-Z0-9-]+)\s*\./i)?.[1] || "UNTITLED-COTO";
-  if(!/IDENTIFICATION\s+DIVISION\./i.test(clean)) addDiagnostic("warning","COTO2001","IDENTIFICATION DIVISION is recommended for a visible program contract",0);
-  if(!/PROCEDURE\s+DIVISION\./i.test(clean)) addDiagnostic("warning","COTO2002","PROCEDURE DIVISION is recommended for executable source",0);
+  const markdown=parseMarkdownData(clean,variables,addDiagnostic);
+  clean=markdown.source;
+  const programId=clean.match(/PROGRAM-ID\.\s+([A-Z0-9-]+)\s*\./i)?.[1] ||
+    (markdown.rootName ? markdown.rootName.replace(/_/g,"-").toUpperCase() : "UNTITLED-COTO");
+  if(!markdown.active && !/(?:IDENTIFICATION|IDENTIFICACION)\s+DIVISION\./.test(clean))
+    addDiagnostic("warning","COTO2001","IDENTIFICATION DIVISION or a Markdown data card is recommended for a visible program contract",0);
+  if(!markdown.active && !/(?:PROCEDURE|PROCEDIMIENTO)\s+DIVISION\./.test(clean))
+    addDiagnostic("warning","COTO2002","PROCEDURE DIVISION is recommended for executable source",0);
 
-  const main=/func\s+int\s+main\s*\(\s*\)\s*\{/i.exec(clean);
+  const typeWord="(?:int|entero|ENTERO|float|string|texto|TEXTO|bool|void|vacuo|VACUO)";
+  const mainPattern=new RegExp(
+    "(?:func|functio|FUNCTIO)\\s+(?:(?<prefix>"+typeWord+")\\s+main\\s*\\(\\s*\\)|"+
+    "main\\s*\\(\\s*\\)\\s*->\\s*(?<postfix>"+typeWord+"))\\s*\\{"
+  );
+  const main=mainPattern.exec(clean);
   if(!main){
-    addDiagnostic("error","COTO1001","expected 'func int main() {' entry point",0);
-    return { ok:false,programId,output:"",priorityEvents:[],returnCode:1,diagnostics,instructions:0,variables:{} };
+    addDiagnostic("error","COTO1001","expected 'func int main() {' or 'FUNCTIO main() -> VACUO {' entry point",0);
+    return { ok:false,programId,output:"",returnCode:1,diagnostics,instructions:0,variables:{} };
   }
+  const mainType=canonicalType(main.groups?.prefix || main.groups?.postfix || "int");
+  if(!["int","void"].includes(mainType))
+    addDiagnostic("error","COTO1004","the MiniOS hosted entry point must return int/entero or void/vacuo",main.index);
   const open=clean.indexOf("{",main.index), close=findClosingBrace(clean,open);
   if(close < 0){
     addDiagnostic("error","COTO1002","main function is missing a closing '}'",open);
-    return { ok:false,programId,output:"",priorityEvents:[],returnCode:1,diagnostics,instructions:0,variables:{} };
+    return { ok:false,programId,output:"",returnCode:1,diagnostics,instructions:0,variables:{} };
   }
   const {statements,trailing}=splitStatements(clean.slice(open+1,close),open+1);
   if(trailing) addDiagnostic("error","COTO1003",`missing semicolon after '${trailing.text.slice(0,28)}${trailing.text.length>28?"…":""}'`,trailing.index);
 
   let output="", returnCode=0, returned=false, instructions=0;
-  const priorityEvents:string[]=[];
+  const qualifiedName="[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*";
+  const declarationPattern=new RegExp(
+    "^(int|entero|ENTERO|float|string|texto|TEXTO|bool)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s*=\\s*([\\s\\S]+))?$"
+  );
+  const assignmentPattern=new RegExp("^("+qualifiedName+")\\s*=\\s*([\\s\\S]+)$");
+  const incrementPattern=new RegExp("^("+qualifiedName+")(\\+\\+|--)$");
   for(const statement of statements){
     if(returned){ addDiagnostic("warning","COTO2004","unreachable statement after return",statement.index); continue; }
     try{
       let match:RegExpExecArray|null;
-      if((match=/^display\s*\(([\s\S]*)\)$/i.exec(statement.text))){
+      if((match=/^(?:display|print|printf|DISPLAY|imprimir|IMPRIMIR)\s*\(([\s\S]*)\)$/.exec(statement.text))){
         output += valueText(evaluateExpression(match[1],variables)); instructions++;
       }else if((match=/^makefirst\s*\(([\s\S]*)\)$/i.exec(statement.text))){
-        priorityEvents.push(valueText(evaluateExpression(match[1],variables))); instructions++;
-      }else if((match=/^return\s+([\s\S]+)$/i.exec(statement.text))){
-        const value=evaluateExpression(match[1],variables);
-        if(typeof value !== "number" || !Number.isSafeInteger(value)) throw new ExpressionError("main must return a checked int value");
-        returnCode=value; returned=true; instructions++;
-      }else if((match=/^(int|string|bool)\s+([A-Za-z_]\w*)(?:\s*=\s*([\s\S]+))?$/i.exec(statement.text))){
-        const type=match[1].toLowerCase(), name=match[2];
-        if(variables.has(name)) throw new ExpressionError(`duplicate variable '${name}'`);
-        const value=match[3] != null ? evaluateExpression(match[3],variables) : type === "int" ? 0 : type === "string" ? "" : false;
+        throw new ExpressionError("makefirst is reserved roadmap syntax; the reference v0 lexer and parser do not implement it");
+      }else if((match=/^(?:return|retornar|RETORNAR)(?:\s+([\s\S]+))?$/.exec(statement.text))){
+        if(mainType === "void"){
+          if(match[1] != null) throw new ExpressionError("a void/vacuo main cannot return a value");
+        }else{
+          if(match[1] == null) throw new ExpressionError("an int/entero main must return a checked integer value");
+          const value=evaluateExpression(match[1],variables);
+          if(typeof value !== "number" || !Number.isSafeInteger(value)) throw new ExpressionError("main must return a checked int value");
+          returnCode=value;
+        }
+        returned=true; instructions++;
+      }else if((match=declarationPattern.exec(statement.text))){
+        const type=canonicalType(match[1]), name=match[2];
+        if(type === "float") throw new ExpressionError("float execution requires the constrained macOS ARM64 backend");
+        if(variables.has(name)) throw new ExpressionError("duplicate variable '" + name + "'");
+        const value=match[3] != null ? evaluateExpression(match[3],variables) : defaultValue(type);
         const actual=typeof value === "number" ? "int" : typeof value === "string" ? "string" : "bool";
-        if(actual !== type || (type === "int" && !Number.isSafeInteger(value))) throw new ExpressionError(`type mismatch: ${name} expects ${type}, received ${actual}`);
+        if(actual !== type || (type === "int" && !Number.isSafeInteger(value)))
+          throw new ExpressionError("type mismatch: " + name + " expects " + type + ", received " + actual);
         variables.set(name,{type,value}); instructions++;
-      }else if((match=/^([A-Za-z_]\w*)\s*=\s*([\s\S]+)$/.exec(statement.text))){
+      }else if((match=assignmentPattern.exec(statement.text))){
         const variable=variables.get(match[1]);
-        if(!variable) throw new ExpressionError(`unknown identifier '${match[1]}'`);
+        if(!variable) throw new ExpressionError("unknown identifier '" + match[1] + "'");
         const value=evaluateExpression(match[2],variables);
         const actual=typeof value === "number" ? "int" : typeof value === "string" ? "string" : "bool";
-        if(actual !== variable.type) throw new ExpressionError(`type mismatch: ${match[1]} expects ${variable.type}, received ${actual}`);
+        if(actual !== variable.type)
+          throw new ExpressionError("type mismatch: " + match[1] + " expects " + variable.type + ", received " + actual);
         variable.value=value; instructions++;
+      }else if((match=incrementPattern.exec(statement.text))){
+        const variable=variables.get(match[1]);
+        if(!variable) throw new ExpressionError("unknown identifier '" + match[1] + "'");
+        if(variable.type !== "int" || typeof variable.value !== "number")
+          throw new ExpressionError("increment and decrement require a checked int value");
+        const next=variable.value+(match[2] === "++" ? 1 : -1);
+        if(!Number.isSafeInteger(next)) throw new ExpressionError("integer overflow in checked Coto expression");
+        variable.value=next; instructions++;
       }else{
         throw new ExpressionError("statement is outside the MiniOS hosted preview subset");
       }
@@ -378,9 +527,10 @@ export function compileCoto(source:string):CotoCompileResult {
       addDiagnostic("error","COTO1100",expressionError.message,statement.index+expressionError.position);
     }
   }
-  if(!returned && !diagnostics.some(item=>item.severity === "error")) addDiagnostic("warning","COTO2003","main has no explicit return; preview uses RETURN-CODE 0",close);
+  if(mainType === "int" && !returned && !diagnostics.some(item=>item.severity === "error"))
+    addDiagnostic("warning","COTO2003","integer main has no explicit return; preview uses RETURN-CODE 0",close);
   const variableRecord=Object.fromEntries(variables.entries());
-  return { ok:!diagnostics.some(item=>item.severity === "error"),programId,output,priorityEvents,returnCode,diagnostics,instructions,variables:variableRecord };
+  return { ok:!diagnostics.some(item=>item.severity === "error"),programId,output,returnCode,diagnostics,instructions,variables:variableRecord };
 }
 
 function checksum(source:string):string {
@@ -397,6 +547,6 @@ export function buildCotoModule(source:string,result: CotoCompileResult):CotoMod
     checksum:checksum(source),
     bytes:new TextEncoder().encode(source).length + result.instructions*8 + 24,
     instructions:result.instructions,
-    capabilities:["console.display",...(result.priorityEvents.length?["priority.dispatch"]:[])]
+    capabilities:["console.display"]
   };
 }

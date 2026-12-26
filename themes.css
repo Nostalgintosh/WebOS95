@@ -1,11 +1,11 @@
 /* Shared additions for the typed multi-desktop shell. The existing rules in
    index.html remain the Windows 95 baseline; this file contains component
-   states and the Mac OS 9 personality. */
+   states and the Mac OS 9 and OS/Coto personalities. */
 
 .os-choices{
   display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:8px;
+  grid-template-columns:1fr;   /* one style per row, so each blurb stays readable */
+  gap:6px;
   margin:5px 0 7px;
 }
 .os-choice{
@@ -188,6 +188,609 @@ html[data-os="macos9"] #shutdown{background:#c8c8c8;color:#111;font-family:var(-
 html[data-os="macos9"] ::-webkit-scrollbar-thumb{border:1px solid #666;border-radius:2px;box-shadow:inset 1px 1px #fff;background:#d8d8d8}
 
 @media (max-width:720px){
-  .os-choices{grid-template-columns:1fr}
   html[data-os="macos9"] #omni{bottom:8px}
+  html[data-os="oscoto"] #omni{bottom:8px}
 }
+
+/* ============================================================
+   OS/Coto — the flat workplace shell
+   OS/2's layout instincts with the decoration removed: one hairline
+   border everywhere, solid fills instead of gradients, no bevels, and
+   a single root in place of drive letters.
+   ============================================================ */
+html[data-os="oscoto"]{
+  --face:#e4e6e8;
+  --face-dark:#9aa4ad;
+  --face-light:#f2f4f5;
+  --white:#fff;
+  --black:#16202a;
+  --navy:#12395f;
+  --navy-2:#12395f;
+  --sel:#1f5fa9;
+  --font:"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;
+}
+html[data-os="oscoto"] body{
+  font-size:12px;
+  color:#16202a;
+  -webkit-font-smoothing:antialiased;
+}
+
+/* --- surfaces: one border, no bevel ------------------------------- */
+html[data-os="oscoto"] .out{
+  border:1px solid #b3bcc4;
+  box-shadow:none;
+  background:var(--face);
+}
+html[data-os="oscoto"] .in,
+html[data-os="oscoto"] .thin-in{
+  border:1px solid #a7b1b9;
+  box-shadow:none;
+  background:var(--white);
+}
+html[data-os="oscoto"] fieldset{
+  border:1px solid #c2cad1;
+  border-color:#c2cad1;
+}
+html[data-os="oscoto"] fieldset legend{font-weight:600}
+html[data-os="oscoto"] .hint{color:#4a5b69}
+
+/* --- controls: flat, and they stay put when pressed --------------- */
+html[data-os="oscoto"] button{
+  min-height:23px;
+  padding:3px 12px;
+  color:#16202a;
+  border:1px solid #8f9ba5;
+  box-shadow:none;
+  background:#eceef0;
+}
+html[data-os="oscoto"] button:hover:not(:disabled){background:#f6f8f9}
+html[data-os="oscoto"] button:active:not(:disabled),
+html[data-os="oscoto"] button.pressed{
+  padding:3px 12px;
+  color:#fff;
+  border-color:#12395f;
+  box-shadow:none;
+  background:var(--sel);
+}
+html[data-os="oscoto"] button:focus{outline:1px solid var(--sel);outline-offset:1px}
+html[data-os="oscoto"] button:disabled{color:#a3adb5;text-shadow:none;background:#e8eaec}
+html[data-os="oscoto"] input[type=text],
+html[data-os="oscoto"] input[type=password],
+html[data-os="oscoto"] select,
+html[data-os="oscoto"] textarea{
+  border:1px solid #a7b1b9;
+  padding:3px 5px;
+}
+html[data-os="oscoto"] input[type=text]:focus,
+html[data-os="oscoto"] textarea:focus{outline:1px solid var(--sel);outline-offset:-2px}
+html[data-os="oscoto"] kbd{
+  border:1px solid #b3bcc4;
+  background:#f2f4f5;
+}
+
+/* --- windows: square, one border, solid title bar ----------------- */
+html[data-os="oscoto"] .win{
+  padding:0;
+  border:1px solid #16202a;
+  box-shadow:0 4px 14px rgba(6,18,30,.28);
+  background:var(--face);
+}
+html[data-os="oscoto"] .tbar{
+  height:26px;
+  flex:0 0 26px;
+  padding:0 3px 0 7px;
+  gap:7px;
+  background:var(--navy);
+  font-weight:600;
+  letter-spacing:.2px;
+}
+html[data-os="oscoto"] .win.blur .tbar{background:#6d7b87;color:#eef1f3}
+html[data-os="oscoto"] .tbar .btns{gap:1px}
+html[data-os="oscoto"] .tbar button{
+  width:22px;
+  min-width:22px;
+  height:20px;
+  min-height:20px;
+  padding:0;
+  color:#eaf1f7;
+  border:0;
+  background:transparent;
+  font-family:var(--font);
+  font-size:11px;
+}
+html[data-os="oscoto"] .tbar button:hover{background:#2f6fb0}
+html[data-os="oscoto"] .tbar button:active{padding:0;background:#0b2942}
+html[data-os="oscoto"] .wbody{margin:0;padding:4px}
+html[data-os="oscoto"] .menubar{gap:0;padding:2px 3px}
+html[data-os="oscoto"] .menubar span{padding:3px 9px}
+html[data-os="oscoto"] .menubar span:hover{background:var(--sel);color:#fff}
+html[data-os="oscoto"] .status{gap:1px;margin-top:4px}
+html[data-os="oscoto"] .status div{
+  padding:3px 6px;
+  border:1px solid #c9d0d6;
+  background:#eceef0;
+}
+html[data-os="oscoto"] .grip{
+  background:linear-gradient(135deg,transparent 52%,#9aa4ad 52%,#9aa4ad 62%,transparent 62%);
+}
+html[data-os="oscoto"] .pane,
+html[data-os="oscoto"] .term{
+  border:1px solid #a7b1b9;
+  box-shadow:none;
+}
+html[data-os="oscoto"] .empty{color:#7d8b96}
+
+/* --- taskbar ------------------------------------------------------ */
+html[data-os="oscoto"] #taskbar{
+  height:34px;
+  gap:5px;
+  padding:3px 5px;
+  border:0;
+  border-top:1px solid #0d1a25;
+  background:#d7dbdf;
+}
+html[data-os="oscoto"] #taskbar .sep{display:none}
+html[data-os="oscoto"] #start{
+  gap:7px;
+  height:26px;
+  padding:0 12px 0 8px;
+  color:#fff;
+  font-weight:600;
+  border:1px solid #0b2942;
+  box-shadow:none;
+  background:var(--navy);
+}
+html[data-os="oscoto"] #start:hover,
+html[data-os="oscoto"] #start.pressed{padding:0 12px 0 8px;background:#1f5fa9}
+html[data-os="oscoto"] #start img{width:18px;height:18px}
+html[data-os="oscoto"] #tasks{gap:3px}
+html[data-os="oscoto"] #tasks .task{
+  height:26px;
+  min-width:96px;
+  padding:0 9px;
+  border:1px solid #b3bcc4;
+  box-shadow:none;
+  background:#eceef0;
+}
+html[data-os="oscoto"] #tasks .task:active,
+html[data-os="oscoto"] #tasks .task.pressed{
+  padding:0 9px;
+  color:#fff;
+  border-color:#12395f;
+  background:var(--sel);
+}
+html[data-os="oscoto"] #tray{
+  height:26px;
+  gap:8px;
+  padding:0 9px;
+  border:1px solid #b3bcc4;
+  background:#eceef0;
+}
+html[data-os="oscoto"] #tray-net::before,
+html[data-os="oscoto"] #tray-net::after{background:#1f5fa9;border-color:#12395f;box-shadow:none}
+html[data-os="oscoto"] #shellbadge{border-right:1px solid #c2cad1}
+html[data-os="oscoto"] #tray-date{color:#4a5b69}
+
+/* --- menus -------------------------------------------------------- */
+html[data-os="oscoto"] #startmenu{
+  left:5px;
+  bottom:35px;
+  width:232px;
+  padding:3px;
+  border:1px solid #16202a;
+  box-shadow:0 -2px 14px rgba(6,18,30,.3);
+}
+html[data-os="oscoto"] #startmenu .band{display:none}
+html[data-os="oscoto"] .mi{padding:6px 10px}
+html[data-os="oscoto"] .mdiv{
+  height:1px;
+  margin:4px 6px;
+  border:0;
+  background:#c9d0d6;
+}
+html[data-os="oscoto"] .submenu,
+html[data-os="oscoto"] #ctx{
+  padding:3px;
+  border:1px solid #16202a;
+  box-shadow:0 3px 12px rgba(6,18,30,.26);
+}
+html[data-os="oscoto"] #ctx .mi{padding:5px 20px 5px 10px}
+html[data-os="oscoto"] #ctx .mi.disabled{color:#a3adb5;text-shadow:none}
+html[data-os="oscoto"] #ctx .mi.disabled:hover{color:#a3adb5}
+
+/* --- icons: vector art, so let it stay smooth --------------------- */
+html[data-os="oscoto"] .icon .glyph,
+html[data-os="oscoto"] .item .glyph,
+html[data-os="oscoto"] .mi img,
+html[data-os="oscoto"] .task img,
+html[data-os="oscoto"] #start img,
+html[data-os="oscoto"] .tbar .ti,
+html[data-os="oscoto"] #modal .msg img{image-rendering:auto;object-fit:contain}
+html[data-os="oscoto"] .icon:hover{background:rgba(31,95,169,.18);border-color:transparent}
+html[data-os="oscoto"] .icon .label{text-shadow:0 1px 3px rgba(0,0,0,.7)}
+html[data-os="oscoto"] .icon.sel .label,
+html[data-os="oscoto"] .item.sel .label{outline:0;background:var(--sel);color:#fff;text-shadow:none}
+html[data-os="oscoto"] .icon.sel .glyph{filter:none;opacity:1}
+
+/* --- desktop furniture -------------------------------------------- */
+html[data-os="oscoto"] #today,
+html[data-os="oscoto"] #omni{
+  padding:0;
+  border:1px solid #16202a;
+  box-shadow:0 4px 14px rgba(6,18,30,.26);
+}
+html[data-os="oscoto"] #today .today-title,
+html[data-os="oscoto"] #omni .omni-title{
+  height:26px;
+  background:var(--navy);
+  font-weight:600;
+}
+html[data-os="oscoto"] .today-title .brandmark i{transform:none;width:5px;height:10px}
+html[data-os="oscoto"] .today-title button{border:0;background:transparent;color:#eaf1f7;width:20px;min-width:20px;height:20px}
+html[data-os="oscoto"] .today-title button:hover{background:#2f6fb0}
+html[data-os="oscoto"] #today-cal-weekday{background:var(--sel)}
+html[data-os="oscoto"] .today-rule{height:1px;border:0;background:#c9d0d6}
+html[data-os="oscoto"] .today-led{box-shadow:none;background:#2ba39a}
+html[data-os="oscoto"] .today-meter,
+html[data-os="oscoto"] .today-cal-page{border:1px solid #c2cad1;box-shadow:none}
+html[data-os="oscoto"] #today-year-progress{background:var(--sel)}
+html[data-os="oscoto"] .today-tip b{color:var(--navy)}
+html[data-os="oscoto"] #omni .web-glyph{
+  border:1px solid #12395f;
+  box-shadow:none;
+  background:var(--sel);
+}
+html[data-os="oscoto"] #omni .omni-status{color:#4a5b69}
+
+/* --- settings ------------------------------------------------------ */
+html[data-os="oscoto"] .os-choice{
+  border:1px solid #c2cad1;
+  background:#f2f4f5;
+}
+html[data-os="oscoto"] .os-choice:has(input:checked){
+  outline:0;
+  border-color:var(--sel);
+  box-shadow:inset 0 0 0 1px var(--sel);
+  background:#fff;
+}
+html[data-os="oscoto"] .os-choice small{color:#5b6b78}
+html[data-os="oscoto"] .wallpaper-choice img,
+html[data-os="oscoto"] .wallpaper-swatch{border:1px solid #b3bcc4}
+html[data-os="oscoto"] .wallpaper-choice.selected{
+  outline:0;
+  border-color:var(--sel);
+  box-shadow:inset 0 0 0 1px var(--sel);
+  background:#fff;
+}
+
+/* --- editors ------------------------------------------------------- */
+html[data-os="oscoto"] .npp-tabs{background:#c9d0d6}
+html[data-os="oscoto"] .npp-status span{border:1px solid #c9d0d6;background:#eceef0}
+html[data-os="oscoto"] .note-toolbar button[aria-pressed="true"]{
+  color:#fff;
+  border-color:#12395f;
+  background:var(--sel);
+}
+
+/* --- shut down ------------------------------------------------------ */
+html[data-os="oscoto"] #shutdown{
+  color:#cfe0ee;
+  background:#12202c;
+  font-family:var(--font);
+  font-size:18px;
+  letter-spacing:.3px;
+}
+
+/* --- scrollbars ----------------------------------------------------- */
+html[data-os="oscoto"] ::-webkit-scrollbar{width:13px;height:13px}
+html[data-os="oscoto"] ::-webkit-scrollbar-track{background:#e4e6e8;box-shadow:none}
+html[data-os="oscoto"] ::-webkit-scrollbar-thumb{
+  border:1px solid #b3bcc4;
+  box-shadow:none;
+  background:#b9c2ca;
+}
+html[data-os="oscoto"] ::-webkit-scrollbar-thumb:hover{background:#8f9ba5}
+html[data-os="oscoto"] ::-webkit-scrollbar-corner{background:#e4e6e8}
+
+/* ============================================================
+   OS/Coto desktop chrome
+   A workstation shell instead of a taskbar: a status strip of panels over a
+   menu bar with nine workspaces, a dotted work surface, and a launch dock
+   floating clear of the screen edges. Built by src/cotoshell.ts and shown
+   only for this style; the markup stays out of the way of the other two.
+   ============================================================ */
+.coto-chrome,.coto-dock{display:none}
+
+html[data-os="oscoto"]{
+  --coto-ground:#ececec;      /* the flat light ground the whole shell sits on */
+  --coto-panel:#e9eaea;
+  --coto-ink:#1b2733;
+  --coto-ink-dim:#3b4855;
+  --coto-hi:#fdfdfd;
+  --coto-shade:#c4c7ca;
+  --coto-edge:#8d9296;
+  --coto-top:178px;           /* replaced at runtime with the measured height */
+  --coto-dock:152px;
+}
+html[data-os="oscoto"] #desktop{inset:var(--coto-top) 0 var(--coto-dock) 0}
+html[data-os="oscoto"] #taskbar{display:none}
+html[data-os="oscoto"] .coto-chrome{display:flex}
+html[data-os="oscoto"] .coto-dock{display:flex}
+/* A window parked on another workspace: still open, just not on this desk. */
+html[data-os="oscoto"] .win.coto-off{display:none}
+body.crt-on #coto-chrome,body.crt-on #coto-dock{filter:saturate(1.04) contrast(1.025)}
+
+/* --- the frame every part of the chrome shares --------------------- */
+#coto-chrome .coto-panel,
+#coto-chrome .coto-menubar,
+#coto-dock{
+  border:1px solid var(--coto-edge);
+  box-shadow:inset 1px 1px 0 var(--coto-hi),inset -1px -1px 0 var(--coto-shade);
+  background:var(--coto-panel);
+}
+
+/* --- status strip -------------------------------------------------- */
+#coto-chrome{
+  position:absolute;left:0;right:0;top:0;z-index:8000;
+  flex-direction:column;gap:8px;padding:10px 12px;
+  background:var(--coto-ground);
+  border-bottom:1px solid var(--coto-shade);
+  color:var(--coto-ink);
+}
+#coto-chrome .coto-panels{display:flex;align-items:stretch;gap:8px;min-width:0}
+#coto-chrome .coto-panel{
+  flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:5px;
+  padding:7px 9px 8px;
+}
+#coto-chrome .coto-panel-name{
+  font:bold 11px/1 var(--mono);letter-spacing:.16em;color:var(--coto-ink-dim);
+}
+#coto-chrome .coto-panel-body{display:flex;align-items:center;gap:11px;flex:1;min-width:0}
+#coto-chrome .coto-panel-icon{width:34px;height:34px;flex:0 0 34px;image-rendering:auto}
+#coto-chrome .coto-panel-rows{
+  flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;
+  font:12px/1.3 var(--mono);
+}
+#coto-chrome .coto-row{display:grid;grid-template-columns:var(--coto-k,7ch) 1fr;gap:7px;min-width:0}
+#coto-chrome .coto-row-k{color:var(--coto-ink-dim)}
+#coto-chrome .coto-row-v{
+  color:var(--coto-ink);font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+
+/* --- the clock panel ----------------------------------------------- */
+/* sized by its own reading, so the date never has to be cut short */
+#coto-chrome .coto-panel--clock{
+  flex:0 0 auto;align-items:center;justify-content:center;gap:3px;padding:8px 14px;
+}
+#coto-chrome .coto-clock-time{
+  display:flex;align-items:baseline;gap:6px;white-space:nowrap;
+  font:bold 40px/1 var(--mono);letter-spacing:1px;font-variant-numeric:tabular-nums;
+  color:var(--coto-ink);
+}
+#coto-chrome .coto-clock-suffix{font-size:15px;letter-spacing:.08em;color:var(--coto-ink-dim)}
+#coto-chrome .coto-clock-date{
+  font:11px/1 var(--mono);letter-spacing:.1em;color:var(--coto-ink-dim);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
+}
+
+/* --- indicator lamps ----------------------------------------------- */
+.coto-led{
+  display:block;width:10px;height:10px;flex:0 0 10px;
+  border:1px solid #79838b;background:#b9c1c7;
+  box-shadow:inset 1px 1px 0 rgba(255,255,255,.5);
+}
+.coto-led.is-on{border-color:#1f6b28;background:#3ec24a}
+.coto-led.is-warn{border-color:#8a6a12;background:#e0a030}
+
+/* --- menu bar ------------------------------------------------------ */
+#coto-chrome .coto-menubar{display:flex;align-items:center;gap:8px;padding:2px 4px;min-height:34px}
+#coto-chrome .coto-menus{display:flex;align-items:center;flex:1;min-width:0;overflow:hidden}
+#coto-chrome .coto-menu{
+  min-width:0;min-height:0;padding:6px 12px;
+  font:13px/1 var(--mono);color:var(--coto-ink);
+  border:1px solid transparent;box-shadow:none;background:transparent;
+}
+#coto-chrome .coto-menu:hover{background:#dcdfe2}
+#coto-chrome .coto-menu:active{color:#fff;border-color:#12395f;background:var(--sel)}
+#coto-chrome .coto-menu--brand{font-weight:bold;padding-right:16px}
+#coto-chrome .coto-spaces{display:flex;gap:2px;flex:0 0 auto}
+#coto-chrome .coto-space{
+  position:relative;width:30px;min-width:30px;height:26px;min-height:0;padding:0;
+  font:12px/1 var(--mono);color:var(--coto-ink);
+  border:1px solid var(--coto-edge);
+  box-shadow:inset 1px 1px 0 var(--coto-hi),inset -1px -1px 0 var(--coto-shade);
+  background:var(--coto-panel);
+}
+#coto-chrome .coto-space:hover{background:#f5f6f6}
+#coto-chrome .coto-space.is-on{
+  font-weight:bold;background:#fff;
+  box-shadow:inset 1px 1px 0 var(--coto-shade),inset -1px -1px 0 var(--coto-hi);
+}
+/* a workspace holding windows says so, so nothing is ever lost behind a number */
+#coto-chrome .coto-space.is-used::after{
+  content:"";position:absolute;left:50%;bottom:3px;width:8px;height:2px;
+  margin-left:-4px;background:#2ba39a;
+}
+
+/* --- launch dock ---------------------------------------------------- */
+#coto-dock{
+  position:absolute;left:14px;right:14px;bottom:12px;z-index:8000;
+  align-items:stretch;gap:8px;padding:8px 12px;color:var(--coto-ink);
+}
+#coto-dock .coto-dock-apps{display:flex;align-items:stretch;gap:3px;min-width:0}
+#coto-dock .coto-app{
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:6px;
+  width:104px;min-width:0;min-height:0;padding:7px 4px 6px;
+  font:11px/1.1 var(--mono);color:var(--coto-ink);
+  border:1px solid transparent;box-shadow:none;background:transparent;
+}
+#coto-dock .coto-app:hover{border-color:var(--coto-edge);background:#f3f4f5}
+#coto-dock .coto-app:active{border-color:var(--coto-edge);background:#dde1e4}
+#coto-dock .coto-app img{width:44px;height:44px;object-fit:contain;image-rendering:auto}
+#coto-dock .coto-app-label{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#coto-dock .coto-app .coto-led{width:8px;height:8px;flex:0 0 8px}
+#coto-dock .coto-dock-sep{
+  width:1px;flex:0 0 1px;margin:2px 8px;
+  background:var(--coto-shade);box-shadow:1px 0 0 var(--coto-hi);
+}
+#coto-dock .coto-dock-status{
+  flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:5px;
+  font:13px/1.2 var(--mono);
+}
+#coto-dock .coto-status-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#coto-dock .coto-status-line:last-child{color:var(--coto-ink-dim)}
+#coto-dock .coto-shellbadge{
+  align-self:center;min-width:36px;min-height:0;padding:5px 8px;
+  font:11px/1 var(--mono);color:var(--coto-ink);
+  border:1px solid var(--coto-edge);
+  box-shadow:inset 1px 1px 0 var(--coto-hi),inset -1px -1px 0 var(--coto-shade);
+  background:var(--coto-panel);
+}
+#coto-dock .coto-shellbadge:hover{background:#f5f6f6}
+#coto-dock .coto-indicators{
+  display:flex;align-items:center;gap:14px;padding:0 4px;
+  font:11px/1 var(--mono);color:var(--coto-ink-dim);
+}
+#coto-dock .coto-ind{display:flex;align-items:center;gap:6px}
+#coto-dock .coto-volume{
+  align-self:center;width:42px;min-width:42px;height:36px;min-height:0;padding:0;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid transparent;box-shadow:none;background:transparent;
+}
+#coto-dock .coto-volume:hover{border-color:var(--coto-edge);background:#f3f4f5}
+#coto-dock .coto-volume img{width:24px;height:24px}
+
+/* --- maximised: the mark and the menu bar, nothing else -------------- */
+#coto-chrome.is-collapsed .coto-panels{display:none}
+#coto-chrome.is-collapsed{padding-bottom:8px}
+html[data-os="oscoto"] .coto-dock.is-hidden{display:none}
+
+/* --- the pieces the chrome takes over ------------------------------- */
+html[data-os="oscoto"] #startmenu{
+  top:calc(var(--coto-top) - 1px);
+  bottom:auto;
+  left:14px;
+  box-shadow:0 3px 14px rgba(6,18,30,.3);
+}
+/* Objects sit on a pale work surface here, so their labels are ink on a card. */
+html[data-os="oscoto"] .icon .label{
+  color:var(--coto-ink);
+  text-shadow:none;
+  background:rgba(255,255,255,.74);
+  box-shadow:0 0 0 1px rgba(27,39,51,.1);
+}
+html[data-os="oscoto"] .icon.sel .label{background:var(--sel);color:#fff;box-shadow:none}
+
+/* --- smaller screens: the strip sheds panels before it sheds the clock --- */
+@media (max-width:1180px){
+  #coto-chrome .coto-panel-icon{display:none}
+  #coto-dock .coto-app{width:92px;font-size:10px}
+}
+@media (max-width:1000px){
+  #coto-chrome .coto-panel:nth-child(3){display:none}
+  #coto-dock .coto-dock-status{display:none}
+  #coto-dock .coto-dock-sep{margin:2px 4px}
+}
+@media (max-width:840px){
+  #coto-chrome .coto-panel:nth-child(2),
+  #coto-chrome .coto-panel:nth-child(4){display:none}
+  #coto-chrome .coto-spaces .coto-space:nth-child(n+6){display:none}
+  #coto-dock .coto-app-label{display:none}
+  #coto-dock .coto-app{width:56px}
+  #coto-dock .coto-indicators{display:none}
+}
+@media (max-height:860px){
+  #coto-chrome{gap:6px;padding:8px 10px}
+  #coto-chrome .coto-panel-icon{width:28px;height:28px;flex-basis:28px}
+  #coto-chrome .coto-clock-time{font-size:32px}
+  #coto-chrome .coto-clock-suffix{font-size:13px}
+  #coto-dock{padding:6px 10px}
+  #coto-dock .coto-app img{width:36px;height:36px}
+}
+@media (max-height:700px){
+  #coto-chrome .coto-panel-rows{font-size:11px}
+  #coto-chrome .coto-panel:nth-child(2),
+  #coto-chrome .coto-panel:nth-child(3){display:none}
+  #coto-chrome .coto-clock-time{font-size:26px}
+  #coto-dock .coto-app img{width:30px;height:30px}
+  #coto-dock .coto-app{padding:5px 4px 4px;gap:4px}
+}
+
+/* The prompt belongs to the transcript's scrollport. */
+.term .scroll{min-width:0;overflow-wrap:anywhere;word-break:normal;overflow-x:hidden}
+.term .line,.term .inputline{min-height:1.35em}
+.term .inputline{white-space:pre-wrap}
+.term .inputline .prompt{white-space:inherit;user-select:none}
+.term .cmd{outline:none;caret-color:currentColor;user-select:text;white-space:pre-wrap}
+.term .cmd:empty{display:inline-block;vertical-align:bottom;min-width:1ch;height:1.35em}
+.term .suggestion{color:#a0aabe;user-select:none;pointer-events:none}
+.term.dos{background:#000;color:#c0c0c0}
+.term.ps .p2{color:inherit;font-weight:normal}
+.term.coto-shell{background:#10151e;color:#ebf1fb}
+.term.coto-shell .p3{color:#80dcff}
+.cs-status{display:none}
+.term.coto-shell .cs-status{display:flex;flex-wrap:wrap;gap:0 1.25ch;line-height:1.65;font-size:11px;color:#afc4da;user-select:none}
+.cs-status span:nth-child(3){color:#72edbc}
+.cs-status span:nth-child(4){color:#c4acff}
+.cs-status span:nth-child(5){color:#ffd48c}
+.cs-status span:last-child{color:#8edcff}
+.live-list{flex:1;overflow:auto;background:white;padding:4px;user-select:text}
+.live-list strong{display:block;padding:5px 6px;background:#eee}
+.live-list button{margin:5px}
+.live-item{display:grid;grid-template-columns:45% 55%;align-items:center;padding:5px 6px}
+.live-item>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-item:focus{background:var(--sel);color:#fff;outline:1px dotted}
+.toolbar input[type=search]{flex:1;min-width:0;padding:4px}
+.startup-option{display:flex;align-items:center;gap:3px;margin-top:6px}
+#today{max-height:calc(100% - 32px);overflow:auto}
+#tray-date,#mac-menu,#mac-switch{display:none}
+#ctx{max-height:85vh;overflow:auto;max-width:90vw;overflow-wrap:anywhere}
+html[data-os="win95"] :is(.tbar,.today-title,#omni .omni-title){background:#000080}
+html[data-os="win95"] .win.blur .tbar,
+html[data-os="win95"] #desktop:has(.win:not(.min)) .today-title{background:#808080}
+html[data-os="win95"] #omni{width:min(448px,92vw)}
+html[data-os="win95"] #omni :is(.online,.omni-status,.web-glyph){display:none}
+html[data-os="win95"] #omniform{padding:6px;gap:5px}
+html[data-os="win95"] #omniform :is(input,button){font-size:12px;height:24px;min-width:0;padding:2px 6px}
+html[data-os="win95"] #omniform::before{content:"Open:"}
+html[data-os="win95"] #tray{height:24px}
+html[data-os="win95"] .submenu{min-width:240px}
+
+html[data-os="macos9"] :is(#tasks,#taskbar>.sep,#tray-net,#shellbadge,.win .menubar){display:none}
+html[data-os="macos9"] #mac-menu{display:flex;flex:1;overflow:auto}
+html[data-os="macos9"] :is(#tray,#mac-menu button,#mac-switch){
+  display:flex;border:none;box-shadow:none;background:none;font-size:13px;padding:2px 8px;white-space:nowrap
+}
+html[data-os="macos9"] #mac-switch{font-weight:bold;max-width:26vw;overflow:hidden}
+html[data-os="macos9"] :is(#mac-menu button,#mac-switch):hover{background:#244b8b;color:white}
+html[data-os="macos9"] #today{right:105px}
+html[data-os="macos9"] .today-title{justify-content:center;position:relative}
+html[data-os="macos9"] .today-title .brandmark{display:none}
+html[data-os="macos9"] .today-title span{padding:1px 8px;background:var(--face)}
+html[data-os="macos9"] #today-close{
+  position:absolute;left:4px;top:4px;margin:0;padding:0;width:14px;height:14px;min-width:14px;min-height:14px;
+  border:1px solid #333;border-radius:1px;color:transparent;background:var(--face);box-shadow:inset 1px 1px white,inset -1px -1px #777
+}
+html[data-os="macos9"] #startmenu .submenu{min-width:260px}
+html[data-os="macos9"] .today-actions button{padding:2px 5px}
+html[data-os="macos9"] .today-led{background:#526b99}
+@media(max-width:720px){
+  html #desktop #today{right:5px;max-height:calc(100% - 116px)}
+}
+.startup{position:fixed;inset:0;z-index:1000000;display:grid;place-items:center;background:#526e9a;cursor:wait}
+.startup-card{display:grid;justify-items:center;gap:14px;padding:32px 58px;background:#eee;border:1px solid black;box-shadow:2px 2px #333;font:14px Geneva,sans-serif}
+.startup-card img{width:64px;image-rendering:pixelated}
+.startup-card strong{font:bold 32px Georgia,serif}
+.startup-progress{width:220px;height:12px;border:1px solid #555;background:white}
+.startup-progress::after{content:"";display:block;background:#51699e;height:100%;animation:startup-fill 1s linear both}
+@keyframes startup-fill{from{width:0}to{width:100%}}
+.startup small{position:absolute;bottom:7%;background:#0008;color:white;padding:5px 10px}
+html[data-os="win95"] .startup{background:#008080 url("Wallpaper/Clouds_(Windows_95).png") center/cover}
+html[data-os="win95"] .startup-card{border:none;background:none;box-shadow:none}
+html[data-os="win95"] .startup-card img{width:230px}
+html[data-os="win95"] .startup-card strong{font:bold 54px Arial,sans-serif;letter-spacing:-3px}
+html[data-os="win95"] .startup-card :is(span,.startup-progress){display:none}
+html[data-os="win95"] .startup.ready{background:#008080}
+html[data-os="win95"] .startup.ready .startup-card{display:none}
+html[data-os="win95"] .startup.ready::after{content:"⌛";font-size:26px}

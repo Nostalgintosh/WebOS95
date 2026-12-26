@@ -8,7 +8,7 @@ The pinned extension ID remains `mhlkhodjmoldkdihbefnfbaofoeggemc`, so rebuildin
 
 1. Open `edge://extensions`, `chrome://extensions`, or `brave://extensions`.
 2. Enable **Developer mode**.
-3. Select **Load unpacked** and choose `C:\Users\MATTHEWCOTO\WebOS95`.
+3. Select **Load unpacked** and choose the project folder containing `manifest.json`.
 4. Open a new tab.
 
 After editing the TypeScript or CSS, run `npm run build`, then select **Reload** on the extension card.
@@ -19,8 +19,9 @@ Open **Settings** in MiniOS 95 or **Control Panels** in MiniOS 9, then choose a 
 
 - Windows 95
 - Mac OS 9
+- OS/Coto
 
-The same data is used in both modes. The terminal can also switch the desktop with `theme win95` or `theme macos9`.
+The same data is used in both modes. The terminal can also switch the desktop with `theme win95`, `theme macos9`, or `theme oscoto`.
 
 ## Local data and migration
 
@@ -35,6 +36,12 @@ Before uninstalling, use **Settings / Control Panels → Export** and keep the J
 ## Import browser bookmarks
 
 **Import browser bookmarks…** requests the optional bookmarks permission and copies the browser bookmark tree into MiniOS. Declining the prompt falls back to pasting an exported `bookmarks.html` file.
+
+## Optional Brave features
+
+Use **Settings / Control Panels → Browser integration** to grant Windows & Tabs, Browser Bookmarks, or Recently Closed separately. Open **My Computer / Macintosh HD** for the live lists and Find. MiniOS Today offers Resume tab and Reopen closed. Local folders and imported bookmarks remain available with all optional access turned off.
+
+Choose **Desktop style → Play intro** for a brief startup when a Brave window opens on MiniOS. Subsequent tabs skip it. Choose **Show at startup** on Today to control the welcome panel independently.
 
 ## Browser behavior
 
